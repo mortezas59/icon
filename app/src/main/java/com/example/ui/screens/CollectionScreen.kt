@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Share
@@ -35,6 +34,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -72,6 +72,8 @@ import java.io.File
 @Composable
 fun CollectionScreen(
     icons: List<SavedIconEntity>,
+    isExportingAll: Boolean,
+    onExportAllToGallery: () -> Unit,
     onExportGallery: (android.graphics.Bitmap, String) -> Unit,
     onShare: (android.graphics.Bitmap, String) -> Unit,
     onOpenInStudio: (SavedIconEntity) -> Unit,
@@ -86,8 +88,8 @@ fun CollectionScreen(
 
     val filtered = remember(icons, filterIndex) {
         when (filterIndex) {
-            1 -> icons.filter { it.sourceType == "AI" }
-            2 -> icons.filter { it.sourceType != "AI" }
+            1 -> icons.filter { it.sourceType == "LOGO" || it.sourceType == "AI" }
+            2 -> icons.filter { it.sourceType == "STUDIO" }
             else -> icons
         }
     }
@@ -109,22 +111,40 @@ fun CollectionScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "کلکسیون آیکون‌های شما",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "${icons.size} آیکون ذخیره شده • آماده اعمال در Smart Launcher",
+                                text = "${icons.size} آیکون ذخیره شده • آماده Smart Launcher",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        if (icons.isNotEmpty()) {
+                            FilledTonalButton(
+                                onClick = onExportAllToGallery,
+                                enabled = !isExportingAll,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("export_all_collection_button"),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                if (isExportingAll) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp))
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Text("ذخیره کل پک", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("همه (${icons.size})", "هوش مصنوعی", "دستی").forEachIndexed { idx, label ->
+                        listOf("همه (${icons.size})", "لوگوها", "قالب آماده").forEachIndexed { idx, label ->
                             val selected = filterIndex == idx
                             Surface(
                                 modifier = Modifier
@@ -164,7 +184,7 @@ fun CollectionScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.AutoAwesome,
+                                imageVector = Icons.Rounded.AutoFixHigh,
                                 contentDescription = null,
                                 modifier = Modifier.size(40.dp),
                                 tint = MaterialTheme.colorScheme.secondary
@@ -178,7 +198,7 @@ fun CollectionScreen(
                                 onClick = onGoCreate,
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text("ساخت اولین آیکون")
+                                Text("ساخت آیکون جدید")
                             }
                         }
                     }
@@ -221,7 +241,7 @@ fun CollectionScreen(
                                     contentScale = ContentScale.Fit
                                 )
                                 SourceBadge(
-                                    isAi = iconEntity.sourceType == "AI",
+                                    isLogoConvert = iconEntity.sourceType == "LOGO" || iconEntity.sourceType == "AI",
                                     modifier = Modifier
                                         .align(Alignment.TopStart)
                                         .padding(6.dp)

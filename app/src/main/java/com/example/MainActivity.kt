@@ -20,11 +20,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material.icons.rounded.Tune
@@ -56,13 +56,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.ai.configureAppCheck
 import com.example.ui.AppTab
 import com.example.ui.IconProViewModel
 import com.example.ui.components.AboutAppSheet
 import com.example.ui.components.CreatorHeaderChip
 import com.example.ui.components.SmartLauncherGuideSheet
-import com.example.ui.screens.AiCreateScreen
+import com.example.ui.screens.BatchScreen
 import com.example.ui.screens.CollectionScreen
 import com.example.ui.screens.LauncherPreviewScreen
 import com.example.ui.screens.StudioScreen
@@ -73,8 +72,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Configure Firebase App Check with launch intent BEFORE setContent or any Firebase calls.
-        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -92,13 +89,16 @@ private fun IconProApp(viewModel: IconProViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val currentTab by viewModel.currentTab.collectAsStateWithLifecycle()
-    val aiForm by viewModel.aiForm.collectAsStateWithLifecycle()
-    val styleState by viewModel.styleState.collectAsStateWithLifecycle()
-    val aiGenState by viewModel.aiGenState.collectAsStateWithLifecycle()
+    val refBitmap by viewModel.referenceBitmap.collectAsStateWithLifecycle()
+    val refIsSample by viewModel.referenceIsSample.collectAsStateWithLifecycle()
+    val extractedPalette by viewModel.extractedPalette.collectAsStateWithLifecycle()
     val studioConfig by viewModel.studioConfig.collectAsStateWithLifecycle()
     val studioPreview by viewModel.studioPreviewBitmap.collectAsStateWithLifecycle()
     val studioRawLogo by viewModel.studioRawLogo.collectAsStateWithLifecycle()
-    val studioAiOverlay by viewModel.studioAiOverlay.collectAsStateWithLifecycle()
+    val batchItems by viewModel.batchItems.collectAsStateWithLifecycle()
+    val batchProcessing by viewModel.batchProcessing.collectAsStateWithLifecycle()
+    val batchProgress by viewModel.batchProgress.collectAsStateWithLifecycle()
+    val batchExporting by viewModel.batchExporting.collectAsStateWithLifecycle()
     val launcherState by viewModel.launcherState.collectAsStateWithLifecycle()
     val savedIcons by viewModel.savedIcons.collectAsStateWithLifecycle()
 
@@ -111,12 +111,11 @@ private fun IconProApp(viewModel: IconProViewModel) {
         }
     }
 
-    // Custom state-switching BackHandler returns secondary tabs to AI_CREATE
-    BackHandler(enabled = currentTab != AppTab.AI_CREATE) {
-        viewModel.selectTab(AppTab.AI_CREATE)
+    BackHandler(enabled = currentTab != AppTab.STUDIO) {
+        viewModel.selectTab(AppTab.STUDIO)
     }
 
-    val startShare: (android.graphics.Bitmap, String) -> Unit = { bmp, name ->
+    val startShareBitmap: (android.graphics.Bitmap, String) -> Unit = { bmp, name ->
         viewModel.shareBitmap(bmp, name) { shareIntent ->
             context.startActivity(Intent.createChooser(shareIntent, "اشتراک‌گذاری آیکون"))
         }
@@ -153,7 +152,7 @@ private fun IconProApp(viewModel: IconProViewModel) {
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "استودیوی آیکون Smart Launcher",
+                                text = "استودیوی آفلاین Smart Launcher",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -177,8 +176,8 @@ private fun IconProApp(viewModel: IconProViewModel) {
                 tonalElevation = 4.dp
             ) {
                 val navItems = listOf(
-                    Triple(AppTab.AI_CREATE, R.string.tab_ai, Icons.Rounded.AutoAwesome to Icons.Outlined.AutoAwesome),
                     Triple(AppTab.STUDIO, R.string.tab_studio, Icons.Rounded.Tune to Icons.Outlined.Tune),
+                    Triple(AppTab.BATCH, R.string.tab_batch, Icons.Rounded.AutoFixHigh to Icons.Outlined.AutoFixHigh),
                     Triple(AppTab.LAUNCHER, R.string.tab_launcher, Icons.Rounded.Smartphone to Icons.Outlined.Smartphone),
                     Triple(AppTab.COLLECTION, R.string.tab_collection, Icons.Rounded.GridView to Icons.Outlined.GridView)
                 )
@@ -220,39 +219,38 @@ private fun IconProApp(viewModel: IconProViewModel) {
         ) {
             Crossfade(targetState = currentTab, label = "tab_crossfade") { tab ->
                 when (tab) {
-                    AppTab.AI_CREATE -> AiCreateScreen(
-                        form = aiForm,
-                        styleState = styleState,
-                        genState = aiGenState,
-                        onPickReference = viewModel::setReferenceImage,
-                        onResetReference = viewModel::resetReferenceToSample,
-                        onAnalyzeStyle = viewModel::analyzeReferenceStyle,
-                        onAppNameChange = viewModel::updateAiAppName,
-                        onSymbolHintChange = viewModel::updateAiSymbolHint,
-                        onPickRawLogo = viewModel::setAiRawLogo,
-                        onClearRawLogo = viewModel::clearAiRawLogo,
-                        onSelectShape = viewModel::updateAiShape,
-                        onSelectBgHex = viewModel::updateAiBgHex,
-                        onPaddingChange = viewModel::updateAiPadding,
-                        onAutoRemoveBgChange = viewModel::updateAiAutoRemoveBg,
-                        onToggleRawCompare = viewModel::toggleRawComparison,
-                        onGenerateClick = viewModel::generateAiIcon,
-                        onSaveGallery = viewModel::exportBitmapToGallery,
-                        onSaveCollection = viewModel::saveAiResultToCollection,
-                        onShare = startShare,
-                        onOpenInStudio = viewModel::openAiResultInStudio
-                    )
-
                     AppTab.STUDIO -> StudioScreen(
+                        referenceBitmap = refBitmap,
+                        referenceIsSample = refIsSample,
+                        extractedPalette = extractedPalette,
                         config = studioConfig,
                         previewBitmap = studioPreview,
                         hasRawLogo = studioRawLogo != null,
-                        hasAiOverlay = studioAiOverlay != null,
+                        onPickReference = viewModel::setReferenceImage,
+                        onResetReference = viewModel::resetReferenceToSample,
+                        onApplyExtractedColor = viewModel::applyExtractedColor,
                         onUpdateConfig = viewModel::updateStudioConfig,
                         onPickRawLogo = viewModel::setStudioRawLogo,
-                        onClearCustomLayers = viewModel::clearStudioCustomLayers,
+                        onClearRawLogo = viewModel::clearStudioRawLogo,
                         onSaveToCollectionAndGallery = viewModel::saveStudioToCollection,
-                        onShare = startShare
+                        onShare = {
+                            viewModel.shareStudioIcon { shareIntent ->
+                                context.startActivity(Intent.createChooser(shareIntent, "اشتراک‌گذاری آیکون"))
+                            }
+                        }
+                    )
+
+                    AppTab.BATCH -> BatchScreen(
+                        config = studioConfig,
+                        items = batchItems,
+                        isProcessing = batchProcessing,
+                        progress = batchProgress,
+                        onAddLogos = viewModel::addBatchLogos,
+                        onUpdateItemName = viewModel::updateBatchItemName,
+                        onRemoveItem = viewModel::removeBatchItem,
+                        onClearAll = viewModel::clearBatchQueue,
+                        onUpdateConfig = viewModel::updateStudioConfig,
+                        onRunBatch = viewModel::runBatchConvertAndExport
                     )
 
                     AppTab.LAUNCHER -> LauncherPreviewScreen(
@@ -264,12 +262,14 @@ private fun IconProApp(viewModel: IconProViewModel) {
 
                     AppTab.COLLECTION -> CollectionScreen(
                         icons = savedIcons,
+                        isExportingAll = batchExporting,
+                        onExportAllToGallery = viewModel::exportAllCollectionToGallery,
                         onExportGallery = viewModel::exportBitmapToGallery,
-                        onShare = startShare,
+                        onShare = startShareBitmap,
                         onOpenInStudio = viewModel::openSavedIconInStudio,
                         onTogglePreview = viewModel::togglePreviewVisibility,
                         onDelete = viewModel::deleteIcon,
-                        onGoCreate = { viewModel.selectTab(AppTab.AI_CREATE) }
+                        onGoCreate = { viewModel.selectTab(AppTab.STUDIO) }
                     )
                 }
             }

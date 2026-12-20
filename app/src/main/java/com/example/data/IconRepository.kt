@@ -14,6 +14,7 @@ import com.example.engine.IconRenderer
 import com.example.engine.IconShape
 import com.example.engine.IconTexture
 import com.example.engine.StudioConfig
+import com.example.ui.BitmapUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
@@ -32,38 +33,26 @@ class IconRepository(
     suspend fun seedStarterPackIfEmpty() = withContext(Dispatchers.IO) {
         if (dao.countIcons() > 0) return@withContext
         val starters = listOf(
-            Triple("دوربین", BuiltInGlyph.CAMERA, "#22211F" to "#171614"),
-            Triple("تلفن", BuiltInGlyph.PHONE, "#2D7A17" to "#1D560D"),
-            Triple("قطب‌نما", BuiltInGlyph.COMPASS, "#1B75E8" to "#0E4FB0"),
-            Triple("تنظیمات", BuiltInGlyph.SETTINGS, "#22211F" to "#171614"),
-            Triple("پیام‌ها", BuiltInGlyph.MESSAGE, "#2D7A17" to "#1D560D"),
-            Triple("تقویم", BuiltInGlyph.CALENDAR, "#C92D21" to "#8C1911"),
-            Triple("ایمیل", BuiltInGlyph.MAIL, "#14388F" to "#0A2059"),
-            Triple("گالری", BuiltInGlyph.GALLERY, "#F2E6D0" to "#DECDB0")
+            StudioConfig("دوربین", IconShape.SQUIRCLE, IconTexture.LEATHER, "#232220", "#161513", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.58f, BuiltInGlyph.CAMERA),
+            StudioConfig("تلفن", IconShape.SQUIRCLE, IconTexture.LEATHER, "#2F7D18", "#1B520B", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.58f, BuiltInGlyph.PHONE),
+            StudioConfig("قطب‌نما", IconShape.SQUIRCLE, IconTexture.LEATHER, "#1B75E8", "#0D4BA6", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.60f, BuiltInGlyph.COMPASS),
+            StudioConfig("تنظیمات", IconShape.SQUIRCLE, IconTexture.LEATHER, "#232220", "#161513", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.60f, BuiltInGlyph.SETTINGS),
+            StudioConfig("پیام‌ها", IconShape.SQUIRCLE, IconTexture.LEATHER, "#2F7D18", "#1B520B", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.58f, BuiltInGlyph.MESSAGE),
+            StudioConfig("تقویم", IconShape.SQUIRCLE, IconTexture.LEATHER, "#F3E8D3", "#DECBA9", true, "#CC2E22", "#E2D3B8", false, "#CC2E22", true, 0.86f, 0.11f, 0.58f, BuiltInGlyph.CALENDAR),
+            StudioConfig("ایمیل", IconShape.SQUIRCLE, IconTexture.LEATHER, "#163B94", "#091E54", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.60f, BuiltInGlyph.MAIL),
+            StudioConfig("عکاسی", IconShape.SQUIRCLE, IconTexture.LEATHER, "#833AB4", "#F77737", false, "#C92D21", "#F3E9D6", false, "#E04232", true, 0.86f, 0.11f, 0.60f, BuiltInGlyph.INSTAGRAM)
         )
-        starters.forEachIndexed { idx, (name, glyph, colors) ->
-            val config = StudioConfig(
-                appName = name,
-                shape = IconShape.SQUIRCLE,
-                texture = IconTexture.LEATHER,
-                bgPrimaryHex = colors.first,
-                bgSecondaryHex = colors.second,
-                symbolColorHex = if (glyph == BuiltInGlyph.GALLERY) "#26231F" else "#F3E9D6",
-                glyph = glyph,
-                showStitchedSeam = true,
-                bevelIntensity = 0.78f,
-                tilePaddingFraction = 0.08f
-            )
+        starters.forEachIndexed { idx, config ->
             val bmp = IconRenderer.renderStudioIcon(config)
-            val file = saveBitmapToInternal(bmp, "starter_$idx")
+            val file = saveBitmapToInternal(bmp, "starter_v2_$idx")
             dao.insertIcon(
                 SavedIconEntity(
-                    appName = name,
-                    symbolHint = glyph.labelFa,
+                    appName = config.appName,
+                    symbolHint = config.glyph.labelFa,
                     filePath = file.absolutePath,
                     shapeKey = config.shape.key,
                     sourceType = "STUDIO",
-                    bgColorHex = colors.first,
+                    bgColorHex = config.bgPrimaryHex,
                     createdAt = System.currentTimeMillis() - (starters.size - idx) * 1000L,
                     isInPreview = true
                 )
@@ -80,7 +69,7 @@ class IconRepository(
         bgColorHex: String
     ): SavedIconEntity = withContext(Dispatchers.IO) {
         val safeName = appName.trim().ifBlank { "آیکون اختصاصی" }
-        val file = saveBitmapToInternal(bitmap, "icon_${System.currentTimeMillis()}")
+        val file = saveBitmapToInternal(bitmap, "icon_${System.currentTimeMillis()}_${(100..999).random()}")
         val entity = SavedIconEntity(
             appName = safeName,
             symbolHint = symbolHint.trim(),
@@ -141,6 +130,16 @@ class IconRepository(
             }
         }
 
+    suspend fun exportAllIconsToGallery(icons: List<SavedIconEntity>): Int =
+        withContext(Dispatchers.IO) {
+            var count = 0
+            icons.forEach { entity ->
+                val bmp = BitmapUtils.decodeFile(entity.filePath) ?: return@forEach
+                if (exportPngToGallery(bmp, entity.appName).isSuccess) count++
+            }
+            count
+        }
+
     suspend fun createShareIntent(bitmap: Bitmap, appName: String): Intent =
         withContext(Dispatchers.IO) {
             val shareDir = File(context.cacheDir, "share").apply { mkdirs() }
@@ -156,7 +155,7 @@ class IconRepository(
             Intent(Intent.ACTION_SEND).apply {
                 type = "image/png"
                 putExtra(Intent.EXTRA_STREAM, uri)
-                putExtra(Intent.EXTRA_TEXT, "آیکون اختصاصی «$appName» ساخته شده با آیکون پرو")
+                putExtra(Intent.EXTRA_TEXT, "آیکون اختصاصی «$appName» ساخته شده با آیکون پرو (صفی‌زاده)")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }

@@ -72,7 +72,7 @@ fun AboutAppSheet(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "نسخه ۱.۰ • استودیوی آیکون سازگار با Smart Launcher",
+                    text = "نسخه ۲.۰ آفلاین • ویژه Smart Launcher",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -120,7 +120,7 @@ fun AboutAppSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             Text(
-                text = "آیکون پرو دو روش را ترکیب می‌کند: تولید اختصاصی آیکون از روی عکس مرجع با هوش مصنوعی (Gemini از طریق Firebase AI Logic بدون نیاز به کلید API) و استودیوی دستی آفلاین با بافت چرم، دوخت برجسته و خروجی PNG شفاف ۵۱۲×۵۱۲.",
+                text = "آیکون پرو نسخه آفلاین با الهام از استانداردهای Smart Launcher و Icon Pack Studio ساخته شده است: استخراج خودکار پالت رنگی از عکس مرجع، بافت چرم سنگ‌ریزه‌ای، دوخت واقعی، دوربری هوشمند لوگوها، ساخت دسته‌ای و خروجی شفاف PNG با ناحیه امن ۷۲٪ بدون نیاز به اینترنت و بدون هیچ خطایی.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -163,20 +163,20 @@ fun SmartLauncherGuideSheet(
             GuideStepRow(
                 step = "۱",
                 icon = Icons.Rounded.Image,
-                title = "ذخیره فایل PNG شفاف",
-                body = "روی آیکون ساخته‌شده دکمه «ذخیره در گالری» را بزنید تا با ابعاد ۵۱۲×۵۱۲ و حاشیه امن در پوشه Pictures/IconPro ذخیره شود."
+                title = "ذخیره فایل PNG شفاف ۵۱۲×۵۱۲",
+                body = "روی آیکون یا کل پک دکمه ذخیره در گالری را بزنید تا با ناحیه امن ۷۲٪ در پوشه Pictures/IconPro ذخیره شود."
             )
             GuideStepRow(
                 step = "۲",
                 icon = Icons.Rounded.TouchApp,
                 title = "لمس طولانی در Smart Launcher",
-                body = "در صفحه اصلی Smart Launcher، انگشتتان را روی آیکون برنامه نگه دارید و گزینه «ویرایش» یا «Edit» را انتخاب کنید."
+                body = "در صفحه اصلی Smart Launcher انگشتتان را روی آیکون برنامه نگه دارید و گزینه ویرایش (Edit) را بزنید."
             )
             GuideStepRow(
                 step = "۳",
                 icon = Icons.Rounded.Edit,
                 title = "انتخاب از گالری",
-                body = "روی تصویر آیکون بزنید، گزینه «از گالری / From Gallery» را انتخاب کرده و فایل ذخیره‌شده از پوشه IconPro را اعمال کنید."
+                body = "روی تصویر آیکون بزنید، گزینه انتخاب از گالری (From Gallery) را انتخاب کرده و فایل ذخیره‌شده از پوشه IconPro را اعمال کنید."
             )
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -195,7 +195,7 @@ fun SmartLauncherGuideSheet(
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "برای یکدستی کامل، در صفحه پیش‌نمایش همین اپ شکل و اندازه آیکون‌ها را یکسان نگه دارید.",
+                        text = "با فعال کردن راهنمای ناحیه امن در استودیو، همه آیکون‌ها کاملاً هم‌اندازه آیکون‌های اصلی گوشی می‌شوند.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onTertiaryContainer
                     )

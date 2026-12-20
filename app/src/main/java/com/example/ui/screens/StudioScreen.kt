@@ -30,9 +30,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
@@ -40,6 +43,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,23 +73,34 @@ import com.example.engine.RawLogoRenderMode
 import com.example.engine.StudioConfig
 import com.example.engine.SymbolColorSwatches
 import com.example.ui.components.EmptyStageArt
+import com.example.ui.components.SectionHeader
 import com.example.ui.components.ShapeSelectorRow
 import com.example.ui.components.TransparencyCheckerboard
 
 @Composable
 fun StudioScreen(
+    referenceBitmap: Bitmap?,
+    referenceIsSample: Boolean,
+    extractedPalette: List<String>,
     config: StudioConfig,
     previewBitmap: Bitmap?,
     hasRawLogo: Boolean,
-    hasAiOverlay: Boolean,
+    onPickReference: (Uri) -> Unit,
+    onResetReference: () -> Unit,
+    onApplyExtractedColor: (String) -> Unit,
     onUpdateConfig: ((StudioConfig) -> StudioConfig) -> Unit,
     onPickRawLogo: (Uri) -> Unit,
-    onClearCustomLayers: () -> Unit,
+    onClearRawLogo: () -> Unit,
     onSaveToCollectionAndGallery: (Boolean) -> Unit,
-    onShare: (Bitmap, String) -> Unit,
+    onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var activeSection by rememberSaveable { mutableIntStateOf(0) }
+
+    val refPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri -> if (uri != null) onPickReference(uri) }
+
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri -> if (uri != null) onPickRawLogo(uri) }
@@ -98,7 +113,7 @@ fun StudioScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Live Tactile Preview Stage
+            // 1. Live 512x512 Tactile Preview Stage with Safe Zone Guide Toggle
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -119,43 +134,38 @@ fun StudioScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "استودیوی آفلاین ۵۱۲×۵۱۲",
+                                text = "آفلاین • PNG شفاف ۵۱۲×۵۱۲",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            if (hasRawLogo || hasAiOverlay) {
-                                Surface(
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable(onClick = onClearCustomLayers),
-                                    color = MaterialTheme.colorScheme.secondaryContainer,
-                                    shape = RoundedCornerShape(12.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Clear,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                        Text(
-                                            text = if (hasAiOverlay) "بازگشت به قالب دستی" else "حذف لوگو",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onUpdateConfig { it.copy(showSafeZoneGuide = !it.showSafeZoneGuide) }
                                     }
+                                    .testTag("toggle_safe_zone_button"),
+                                color = if (config.showSafeZoneGuide) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = if (config.showSafeZoneGuide) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Rounded.CropFree, null, modifier = Modifier.size(16.dp))
+                                    Text("ناحیه امن", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
 
                         Box(
                             modifier = Modifier
-                                .size(196.dp)
+                                .size(204.dp)
                                 .clip(RoundedCornerShape(24.dp))
                                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp)),
                             contentAlignment = Alignment.Center
@@ -164,10 +174,10 @@ fun StudioScreen(
                             if (previewBitmap != null) {
                                 Image(
                                     bitmap = previewBitmap.asImageBitmap(),
-                                    contentDescription = "پیش‌نمایش زنده آیکون دستی",
+                                    contentDescription = "پیش‌نمایش زنده آیکون",
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(6.dp),
+                                        .padding(4.dp),
                                     contentScale = ContentScale.Fit
                                 )
                             } else {
@@ -175,10 +185,34 @@ fun StudioScreen(
                             }
                         }
 
+                        if (hasRawLogo) {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable(onClick = onClearRawLogo),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Clear, null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                                    Text(
+                                        "حذف لوگوی آپلودشده و بازگشت به نماد آماده",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+
                         OutlinedTextField(
                             value = config.appName,
                             onValueChange = { name -> onUpdateConfig { it.copy(appName = name) } },
-                            label = { Text("نام آیکون برای ذخیره") },
+                            label = { Text("نام اپلیکیشن") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
@@ -189,9 +223,95 @@ fun StudioScreen(
                 }
             }
 
-            // Segmented Controls for clean low-clutter editing
+            // 2. Reference Photo & Offline Extracted Color Palette Strip
             item {
-                val tabs = listOf("قاب و بافت", "رنگ زمینه", "نماد و لوگو")
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                                    .clickable {
+                                        refPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                    .testTag("pick_reference_image"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (referenceBitmap != null) {
+                                    Image(
+                                        bitmap = referenceBitmap.asImageBitmap(),
+                                        contentDescription = "عکس مرجع برای استخراج پالت رنگی",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Icon(Icons.Rounded.AddPhotoAlternate, "انتخاب عکس مرجع")
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (referenceIsSample) "پالت استخراج‌شده از نمونه چرم شما" else "پالت استخراج‌شده از عکس مرجع",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "برای انتخاب عکس جدید، روی تصویر بزنید",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (!referenceIsSample) {
+                                IconButton(onClick = onResetReference) {
+                                    Icon(Icons.Rounded.Refresh, "بازگشت به نمونه پیش‌فرض")
+                                }
+                            }
+                        }
+
+                        if (extractedPalette.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(extractedPalette) { hex ->
+                                    val colorVal = runCatching { Color(android.graphics.Color.parseColor(hex)) }
+                                        .getOrElse { MaterialTheme.colorScheme.primary }
+                                    val selected = config.bgPrimaryHex.equals(hex, ignoreCase = true)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .background(colorVal)
+                                            .border(
+                                                width = if (selected) 3.dp else 1.dp,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                shape = CircleShape
+                                            )
+                                            .clickable { onApplyExtractedColor(hex) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Compact Tabbed Controls
+            item {
+                val tabs = listOf("قاب و بافت", "رنگ و نور", "لوگو و نماد")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -220,7 +340,7 @@ fun StudioScreen(
                 }
             }
 
-            // Active Control Panel
+            // 4. Active Control Panel
             item {
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -234,81 +354,69 @@ fun StudioScreen(
                     ) {
                         when (activeSection) {
                             0 -> {
-                                Text("شکل قاب آیکون", style = MaterialTheme.typography.titleSmall)
+                                SectionHeader("شکل قاب (هماهنگ با Smart Launcher)")
                                 ShapeSelectorRow(
                                     selectedShape = config.shape,
                                     onSelect = { s -> onUpdateConfig { it.copy(shape = s) } }
                                 )
 
-                                if (!hasAiOverlay) {
-                                    Text("جنس و بافت سطح", style = MaterialTheme.typography.titleSmall)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        IconTexture.entries.forEach { tex ->
-                                            val sel = config.texture == tex
-                                            Surface(
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .heightIn(min = 48.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { onUpdateConfig { it.copy(texture = tex) } },
-                                                color = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                                shape = RoundedCornerShape(12.dp)
+                                SectionHeader("جنس و بافت سطح")
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(IconTexture.entries) { tex ->
+                                        val sel = config.texture == tex
+                                        Surface(
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { onUpdateConfig { it.copy(texture = tex) } },
+                                            color = if (sel) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            shape = RoundedCornerShape(12.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 14.dp)
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
-                                                    Text(
-                                                        text = tex.labelFa,
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                }
+                                                Text(
+                                                    text = tex.labelFa,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = if (sel) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface
+                                                )
                                             }
                                         }
                                     }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("دوخت حاشیه برجسته (مثل نمونه مرجع)", style = MaterialTheme.typography.bodyMedium)
-                                        Switch(
-                                            checked = config.showStitchedSeam,
-                                            onCheckedChange = { checked -> onUpdateConfig { it.copy(showStitchedSeam = checked) } }
-                                        )
-                                    }
-
-                                    StudioSliderRow(
-                                        label = "عمق برجستگی و سایه",
-                                        value = config.bevelIntensity,
-                                        valueRange = 0f..1f,
-                                        percentText = "${(config.bevelIntensity * 100).toInt()}٪",
-                                        onValueChange = { v -> onUpdateConfig { it.copy(bevelIntensity = v) } }
-                                    )
-                                } else {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text("حذف خودکار پس‌زمینه ساده AI", style = MaterialTheme.typography.bodyMedium)
-                                        Switch(
-                                            checked = config.autoRemoveAiBg,
-                                            onCheckedChange = { checked -> onUpdateConfig { it.copy(autoRemoveAiBg = checked) } }
-                                        )
-                                    }
                                 }
 
+                                ToggleRow(
+                                    label = "دوخت نخ‌دوزی برجسته حاشیه",
+                                    checked = config.showStitchedSeam,
+                                    onCheckedChange = { c -> onUpdateConfig { it.copy(showStitchedSeam = c) } }
+                                )
+
+                                ToggleRow(
+                                    label = "نوار رنگی بالای قاب (مثل تقویم قرمز)",
+                                    checked = config.topBandEnabled,
+                                    onCheckedChange = { c -> onUpdateConfig { it.copy(topBandEnabled = c) } }
+                                )
+
                                 StudioSliderRow(
-                                    label = "فاصله امن از لبه (Smart Launcher)",
+                                    label = "عمق برجستگی بالشتکی و سایه",
+                                    value = config.bevelIntensity,
+                                    valueRange = 0f..1f,
+                                    percentText = "${(config.bevelIntensity * 100).toInt()}٪",
+                                    onValueChange = { v -> onUpdateConfig { it.copy(bevelIntensity = v) } }
+                                )
+
+                                StudioSliderRow(
+                                    label = "حاشیه امن Smart Launcher (پیشنهادی: ۱۱٪ تا ۱۴٪)",
                                     value = config.tilePaddingFraction,
-                                    valueRange = 0.02f..0.20f,
+                                    valueRange = 0.04f..0.20f,
                                     percentText = "${(config.tilePaddingFraction * 100).toInt()}٪",
                                     onValueChange = { v -> onUpdateConfig { it.copy(tilePaddingFraction = v) } }
                                 )
                             }
 
                             1 -> {
-                                Text("پالت کلاسیک چرم و گرادیان", style = MaterialTheme.typography.titleSmall)
+                                SectionHeader("پالت کلاسیک چرم دوخت‌دار")
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     items(LeatherPalettePresets) { preset ->
                                         val selected = config.bgPrimaryHex == preset.primaryHex
@@ -318,8 +426,8 @@ fun StudioScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(52.dp)
-                                                    .clip(RoundedCornerShape(16.dp))
+                                                    .size(50.dp)
+                                                    .clip(RoundedCornerShape(15.dp))
                                                     .background(
                                                         Brush.linearGradient(
                                                             listOf(
@@ -331,7 +439,7 @@ fun StudioScreen(
                                                     .border(
                                                         width = if (selected) 3.dp else 1.dp,
                                                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                                        shape = RoundedCornerShape(16.dp)
+                                                        shape = RoundedCornerShape(15.dp)
                                                     )
                                                     .clickable {
                                                         onUpdateConfig {
@@ -352,7 +460,28 @@ fun StudioScreen(
                                     }
                                 }
 
-                                Text("رنگ نماد داخلی", style = MaterialTheme.typography.titleSmall)
+                                if (config.topBandEnabled) {
+                                    SectionHeader("رنگ نوار بالای قاب")
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        items(LeatherPalettePresets.take(6)) { preset ->
+                                            val sel = config.topBandColorHex == preset.primaryHex
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(CircleShape)
+                                                    .background(preset.primaryColor)
+                                                    .border(
+                                                        width = if (sel) 3.dp else 1.dp,
+                                                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable { onUpdateConfig { it.copy(topBandColorHex = preset.primaryHex) } }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                SectionHeader("رنگ نماد و لوگو")
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     items(SymbolColorSwatches) { (hex, label) ->
                                         val sel = config.symbolColorHex == hex
@@ -369,30 +498,20 @@ fun StudioScreen(
                                                     )
                                                     .clickable { onUpdateConfig { it.copy(symbolColorHex = hex) } }
                                             )
-                                            Text(
-                                                text = label,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("نقطه رنگی تأکید (مثل لنز یا تقویم)", style = MaterialTheme.typography.bodyMedium)
-                                    Switch(
-                                        checked = config.accentDotEnabled,
-                                        onCheckedChange = { checked -> onUpdateConfig { it.copy(accentDotEnabled = checked) } }
-                                    )
-                                }
+                                ToggleRow(
+                                    label = "نقطه رنگی تأکید (مثل لنز دوربین)",
+                                    checked = config.accentDotEnabled,
+                                    onCheckedChange = { c -> onUpdateConfig { it.copy(accentDotEnabled = c) } }
+                                )
                             }
 
                             else -> {
-                                OutlinedButton(
+                                Button(
                                     onClick = {
                                         logoPicker.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -400,31 +519,34 @@ fun StudioScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(50.dp)
+                                        .height(52.dp)
                                         .testTag("studio_upload_logo_button"),
                                     shape = RoundedCornerShape(14.dp)
                                 ) {
-                                    Icon(imageVector = Icons.Rounded.UploadFile, contentDescription = null)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("آپلود لوگوی خام (برای اپ‌های خاص/ایرانی)")
+                                    Icon(Icons.Rounded.UploadFile, null, modifier = Modifier.size(19.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("آپلود لوگوی خام یا عکس آیکون فعلی اپ")
                                 }
 
                                 if (hasRawLogo) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        RawLogoRenderMode.entries.forEach { mode ->
+                                    SectionHeader("جنس برجستگی لوگو")
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        items(RawLogoRenderMode.entries) { mode ->
                                             val sel = config.rawLogoMode == mode
                                             Surface(
                                                 modifier = Modifier
-                                                    .weight(1f)
                                                     .heightIn(min = 48.dp)
                                                     .clip(RoundedCornerShape(12.dp))
                                                     .clickable { onUpdateConfig { it.copy(rawLogoMode = mode) } },
                                                 color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                                                 shape = RoundedCornerShape(12.dp)
                                             ) {
-                                                Box(contentAlignment = Alignment.Center) {
+                                                Box(
+                                                    contentAlignment = Alignment.Center,
+                                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                                ) {
                                                     Text(
-                                                        text = mode.labelFa,
+                                                        mode.labelFa,
                                                         style = MaterialTheme.typography.labelMedium,
                                                         color = if (sel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                                     )
@@ -432,30 +554,46 @@ fun StudioScreen(
                                             }
                                         }
                                     }
+
+                                    ToggleRow(
+                                        label = "دوربری خودکار پس‌زمینه لوگو",
+                                        checked = config.autoRemoveLogoBg,
+                                        onCheckedChange = { c -> onUpdateConfig { it.copy(autoRemoveLogoBg = c) } }
+                                    )
+
+                                    if (config.autoRemoveLogoBg) {
+                                        StudioSliderRow(
+                                            label = "حساسیت دوربری پس‌زمینه",
+                                            value = config.bgRemovalTolerance.toFloat(),
+                                            valueRange = 12f..110f,
+                                            percentText = "${config.bgRemovalTolerance}",
+                                            onValueChange = { v -> onUpdateConfig { it.copy(bgRemovalTolerance = v.toInt()) } }
+                                        )
+                                    }
                                 }
 
                                 StudioSliderRow(
-                                    label = "اندازه نماد داخلی",
+                                    label = "اندازه نماد یا لوگو داخل قاب",
                                     value = config.symbolScale,
-                                    valueRange = 0.36f..0.74f,
+                                    valueRange = 0.36f..0.78f,
                                     percentText = "${(config.symbolScale * 100).toInt()}٪",
                                     onValueChange = { v -> onUpdateConfig { it.copy(symbolScale = v) } }
                                 )
 
-                                Text("انتخاب نماد آماده:", style = MaterialTheme.typography.titleSmall)
+                                SectionHeader("یا انتخاب از ۲۸ نماد برجسته آماده:")
                                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     items(BuiltInGlyph.entries) { glyph ->
-                                        val selected = !hasRawLogo && !hasAiOverlay && config.glyph == glyph
+                                        val selected = !hasRawLogo && config.glyph == glyph
                                         Surface(
                                             modifier = Modifier
                                                 .heightIn(min = 48.dp)
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .clickable {
-                                                    onClearCustomLayers()
+                                                    onClearRawLogo()
                                                     onUpdateConfig {
                                                         it.copy(
                                                             glyph = glyph,
-                                                            appName = if (it.appName == "آیکون جدید") glyph.labelFa else it.appName
+                                                            appName = glyph.labelFa
                                                         )
                                                     }
                                                 },
@@ -478,7 +616,7 @@ fun StudioScreen(
                 }
             }
 
-            // Export / Save Buttons
+            // 5. Export / Save Row
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -492,9 +630,9 @@ fun StudioScreen(
                             .testTag("studio_save_export_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(imageVector = Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("ذخیره در گالری و پک", style = MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("ذخیره گالری و پک", style = MaterialTheme.typography.labelLarge)
                     }
                     FilledTonalButton(
                         onClick = { onSaveToCollectionAndGallery(false) },
@@ -504,24 +642,43 @@ fun StudioScreen(
                             .testTag("studio_save_collection_button"),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(imageVector = Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Rounded.BookmarkAdd, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text("کلکسیون", style = MaterialTheme.typography.labelMedium)
                     }
                     OutlinedButton(
-                        onClick = {
-                            if (previewBitmap != null) onShare(previewBitmap, config.appName)
-                        },
+                        onClick = onShare,
                         modifier = Modifier.height(52.dp),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Icon(imageVector = Icons.Rounded.Share, contentDescription = "اشتراک‌گذاری آیکون", modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Share, "اشتراک‌گذاری آیکون", modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
             item { Spacer(modifier = Modifier.height(16.dp)) }
         }
+    }
+}
+
+@Composable
+private fun ToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -538,7 +695,8 @@ private fun StudioSliderRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(8.dp))
             Text(percentText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = value, onValueChange = onValueChange, valueRange = valueRange)

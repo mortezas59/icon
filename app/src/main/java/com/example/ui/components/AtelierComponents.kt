@@ -19,7 +19,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -117,14 +118,16 @@ fun ShapeSelectorRow(
                 )
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     val shapePreview = when (shape) {
                         IconShape.CIRCLE -> CircleShape
                         IconShape.SQUIRCLE -> RoundedCornerShape(7.dp)
-                        IconShape.ROUNDED -> RoundedCornerShape(5.dp)
+                        IconShape.ROUNDED -> RoundedCornerShape(4.dp)
+                        IconShape.TEARDROP -> RoundedCornerShape(topStart = 9.dp, topEnd = 9.dp, bottomStart = 9.dp, bottomEnd = 2.dp)
+                        IconShape.HEXAGON -> RoundedCornerShape(6.dp)
                         IconShape.NONE -> RoundedCornerShape(2.dp)
                     }
                     Box(
@@ -191,10 +194,10 @@ fun CreatorHeaderChip(
 }
 
 @Composable
-fun SourceBadge(isAi: Boolean, modifier: Modifier = Modifier) {
+fun SourceBadge(isLogoConvert: Boolean, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        color = if (isAi) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
+        color = if (isLogoConvert) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
         shape = RoundedCornerShape(8.dp)
     ) {
         Row(
@@ -202,18 +205,16 @@ fun SourceBadge(isAi: Boolean, modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            if (isAi) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(10.dp),
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer
-                )
-            }
+            Icon(
+                imageVector = if (isLogoConvert) Icons.Rounded.AutoFixHigh else Icons.Rounded.Verified,
+                contentDescription = null,
+                modifier = Modifier.size(10.dp),
+                tint = if (isLogoConvert) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer
+            )
             Text(
-                text = if (isAi) "AI" else "دستی",
+                text = if (isLogoConvert) "لوگو" else "قالب",
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isAi) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
+                color = if (isLogoConvert) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onTertiaryContainer,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -228,7 +229,7 @@ fun EmptyStageArt(modifier: Modifier = Modifier) {
     ) {
         TransparencyCheckerboard(modifier = Modifier.fillMaxSize())
         Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
+            imageVector = Icons.Rounded.AutoFixHigh,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
             modifier = Modifier.size(44.dp)

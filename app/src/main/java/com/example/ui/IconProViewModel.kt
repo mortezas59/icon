@@ -8,18 +8,14 @@ import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.R
-import com.example.ai.IconAiService
-import com.example.ai.StyleDna
-import com.example.ai.toPersianAiError
 import com.example.data.AppDatabase
 import com.example.data.IconRepository
 import com.example.data.SavedIconEntity
 import com.example.engine.IconRenderer
 import com.example.engine.IconShape
+import com.example.engine.PaletteExtractor
 import com.example.engine.StudioConfig
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,86 +30,72 @@ import kotlinx.coroutines.withContext
 private const val TAG = "IconProViewModel"
 
 enum class AppTab(val route: String) {
-    AI_CREATE("ai_create"),
     STUDIO("studio"),
+    BATCH("batch"),
     LAUNCHER("launcher"),
     COLLECTION("collection")
 }
 
-sealed interface StyleAnalysisState {
-    data object Idle : StyleAnalysisState
-    data object Loading : StyleAnalysisState
-    data class Success(val dna: StyleDna) : StyleAnalysisState
-    data class Error(val message: String) : StyleAnalysisState
-}
-
-sealed interface AiGenState {
-    data object Idle : AiGenState
-    data object Loading : AiGenState
-    data class Success(
-        val rawBitmap: Bitmap,
-        val maskedBitmap: Bitmap,
-        val appName: String,
-        val symbolHint: String
-    ) : AiGenState
-    data class Error(val message: String) : AiGenState
-}
+data class BatchIconItem(
+    val id: Long,
+    val appName: String,
+    val rawBitmap: Bitmap,
+    val previewBitmap: Bitmap? = null
+)
 
 data class LauncherPreviewState(
     val wallpaperIndex: Int = 0,
     val customWallpaperUri: Uri? = null,
     val columns: Int = 4,
     val iconScale: Float = 0.88f,
-    val showLabels: Boolean = true,
-    val shapeOverride: IconShape? = null
-)
-
-data class AiFormState(
-    val referenceBitmap: Bitmap? = null,
-    val referenceIsSample: Boolean = true,
-    val appName: String = "",
-    val symbolHint: String = "",
-    val rawLogoBitmap: Bitmap? = null,
-    val shape: IconShape = IconShape.SQUIRCLE,
-    val selectedBgHex: String? = null, // null = auto harmonize with reference
-    val paddingFraction: Float = 0.08f,
-    val autoRemoveFlatBg: Boolean = true,
-    val showRawComparison: Boolean = false
+    val showLabels: Boolean = true
 )
 
 class IconProViewModel(application: Application) : AndroidViewModel(application) {
 
     private val appContext = application.applicationContext
-    private val aiService = IconAiService()
     private val repository = IconRepository(
         context = appContext,
         dao = AppDatabase.getInstance(appContext).savedIconDao()
     )
 
-    private val _currentTab = MutableStateFlow(AppTab.AI_CREATE)
+    private val _currentTab = MutableStateFlow(AppTab.STUDIO)
     val currentTab: StateFlow<AppTab> = _currentTab.asStateFlow()
 
-    private val _aiForm = MutableStateFlow(AiFormState())
-    val aiForm: StateFlow<AiFormState> = _aiForm.asStateFlow()
+    // Reference image & offline extracted palette
+    private val _referenceBitmap = MutableStateFlow<Bitmap?>(null)
+    val referenceBitmap: StateFlow<Bitmap?> = _referenceBitmap.asStateFlow()
 
-    private val _styleState = MutableStateFlow<StyleAnalysisState>(StyleAnalysisState.Idle)
-    val styleState: StateFlow<StyleAnalysisState> = _styleState.asStateFlow()
+    private val _referenceIsSample = MutableStateFlow(true)
+    val referenceIsSample: StateFlow<Boolean> = _referenceIsSample.asStateFlow()
 
-    private val _aiGenState = MutableStateFlow<AiGenState>(AiGenState.Idle)
-    val aiGenState: StateFlow<AiGenState> = _aiGenState.asStateFlow()
+    private val _extractedPalette = MutableStateFlow<List<String>>(emptyList())
+    val extractedPalette: StateFlow<List<String>> = _extractedPalette.asStateFlow()
 
+    // Single Studio state
     private val _studioConfig = MutableStateFlow(StudioConfig())
     val studioConfig: StateFlow<StudioConfig> = _studioConfig.asStateFlow()
 
     private val _studioRawLogo = MutableStateFlow<Bitmap?>(null)
     val studioRawLogo: StateFlow<Bitmap?> = _studioRawLogo.asStateFlow()
 
-    private val _studioAiOverlay = MutableStateFlow<Bitmap?>(null)
-    val studioAiOverlay: StateFlow<Bitmap?> = _studioAiOverlay.asStateFlow()
-
     private val _studioPreviewBitmap = MutableStateFlow<Bitmap?>(null)
     val studioPreviewBitmap: StateFlow<Bitmap?> = _studioPreviewBitmap.asStateFlow()
 
+    // Batch converter state
+    private val _batchItems = MutableStateFlow<List<BatchIconItem>>(emptyList())
+    val batchItems: StateFlow<List<BatchIconItem>> = _batchItems.asStateFlow()
+
+    private val _batchProcessing = MutableStateFlow(false)
+    val batchProcessing: StateFlow<Boolean> = _batchProcessing.asStateFlow()
+
+    private val _batchProgress = MutableStateFlow(0f)
+    val batchProgress: StateFlow<Float> = _batchProgress.asStateFlow()
+
+    private val _batchExporting = MutableStateFlow(false)
+    val batchExporting: StateFlow<Boolean> = _batchExporting.asStateFlow()
+
+    // Launcher preview & collection
     private val _launcherState = MutableStateFlow(LauncherPreviewState())
     val launcherState: StateFlow<LauncherPreviewState> = _launcherState.asStateFlow()
 
@@ -123,17 +105,14 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
+    private var batchIdSeq = 1L
+
     init {
         viewModelScope.launch {
             runCatching { repository.seedStarterPackIfEmpty() }
                 .onFailure { Log.e(TAG, "Failed to seed starter icons", it) }
         }
-        viewModelScope.launch {
-            runCatching {
-                val sample = BitmapUtils.decodeDrawable(appContext, R.drawable.sample_leather_pack, 1024)
-                _aiForm.update { it.copy(referenceBitmap = sample, referenceIsSample = true) }
-            }.onFailure { Log.e(TAG, "Failed to load sample reference", it) }
-        }
+        loadSampleReference()
         refreshStudioPreview()
     }
 
@@ -141,190 +120,63 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
         _currentTab.value = tab
     }
 
-    // --- AI Create actions ---
+    // --- Reference image & offline palette extraction ---
+    private fun loadSampleReference() {
+        viewModelScope.launch {
+            runCatching {
+                val sample = BitmapUtils.decodeDrawable(appContext, R.drawable.sample_leather_pack, 768)
+                _referenceBitmap.value = sample
+                _referenceIsSample.value = true
+                _extractedPalette.value = PaletteExtractor.extractPaletteHexes(sample, 8)
+            }.onFailure { Log.e(TAG, "Failed to load sample reference", it) }
+        }
+    }
+
     fun setReferenceImage(uri: Uri) {
         viewModelScope.launch {
-            runCatching { BitmapUtils.decodeUri(appContext, uri, 1024) }
-                .onSuccess { bmp ->
-                    _aiForm.update { it.copy(referenceBitmap = bmp, referenceIsSample = false) }
-                    _styleState.value = StyleAnalysisState.Idle
-                    emitMessage("عکس مرجع جدید بارگذاری شد.")
+            runCatching {
+                val bmp = BitmapUtils.decodeUri(appContext, uri, 768)
+                val palette = PaletteExtractor.extractPaletteHexes(bmp, 8)
+                bmp to palette
+            }.onSuccess { (bmp, palette) ->
+                _referenceBitmap.value = bmp
+                _referenceIsSample.value = false
+                _extractedPalette.value = palette
+                palette.firstOrNull()?.let { firstHex ->
+                    updateStudioConfig {
+                        it.copy(
+                            bgPrimaryHex = firstHex,
+                            bgSecondaryHex = PaletteExtractor.darkenHex(firstHex, 0.72f)
+                        )
+                    }
                 }
-                .onFailure { err ->
-                    Log.e(TAG, "Reference decode failed", err)
-                    emitMessage("خواندن عکس مرجع ناموفق بود.")
-                }
+                emitMessage("پالت رنگی عکس مرجع به‌صورت آفلاین استخراج شد.")
+            }.onFailure { err ->
+                Log.e(TAG, "Reference decode failed", err)
+                emitMessage("خواندن عکس مرجع ناموفق بود.")
+            }
         }
     }
 
     fun resetReferenceToSample() {
-        viewModelScope.launch {
-            runCatching { BitmapUtils.decodeDrawable(appContext, R.drawable.sample_leather_pack, 1024) }
-                .onSuccess { sample ->
-                    _aiForm.update { it.copy(referenceBitmap = sample, referenceIsSample = true) }
-                    _styleState.value = StyleAnalysisState.Idle
-                    emitMessage("نمونه چرم پیش‌فرض انتخاب شد.")
-                }
-        }
-    }
-
-    fun setAiRawLogo(uri: Uri) {
-        viewModelScope.launch {
-            runCatching { BitmapUtils.decodeUri(appContext, uri, 768) }
-                .onSuccess { bmp ->
-                    _aiForm.update { it.copy(rawLogoBitmap = bmp) }
-                    emitMessage("لوگوی خام برای راهنمایی مدل اضافه شد.")
-                }
-                .onFailure { err ->
-                    Log.e(TAG, "Raw logo decode failed", err)
-                    emitMessage("خواندن لوگوی خام ناموفق بود.")
-                }
-        }
-    }
-
-    fun clearAiRawLogo() {
-        _aiForm.update { it.copy(rawLogoBitmap = null) }
-    }
-
-    fun updateAiAppName(name: String) {
-        _aiForm.update { it.copy(appName = name) }
-    }
-
-    fun updateAiSymbolHint(hint: String) {
-        _aiForm.update { it.copy(symbolHint = hint) }
-    }
-
-    fun updateAiShape(shape: IconShape) {
-        _aiForm.update { it.copy(shape = shape) }
-        remaskCurrentAiResult()
-    }
-
-    fun updateAiBgHex(hex: String?) {
-        _aiForm.update { it.copy(selectedBgHex = hex) }
-    }
-
-    fun updateAiPadding(padding: Float) {
-        _aiForm.update { it.copy(paddingFraction = padding) }
-        remaskCurrentAiResult()
-    }
-
-    fun updateAiAutoRemoveBg(enabled: Boolean) {
-        _aiForm.update { it.copy(autoRemoveFlatBg = enabled) }
-        remaskCurrentAiResult()
-    }
-
-    fun toggleRawComparison() {
-        _aiForm.update { it.copy(showRawComparison = !it.showRawComparison) }
-    }
-
-    private fun remaskCurrentAiResult() {
-        val current = _aiGenState.value as? AiGenState.Success ?: return
-        val form = _aiForm.value
-        viewModelScope.launch(Dispatchers.Default) {
-            val masked = IconRenderer.maskAndExportAiIcon(
-                rawAiBitmap = current.rawBitmap,
-                shape = form.shape,
-                paddingFraction = form.paddingFraction,
-                autoRemoveFlatBg = form.autoRemoveFlatBg
-            )
-            _aiGenState.value = current.copy(maskedBitmap = masked)
-        }
-    }
-
-    fun analyzeReferenceStyle() {
-        val ref = _aiForm.value.referenceBitmap ?: run {
-            emitMessage("ابتدا یک عکس مرجع انتخاب کنید.")
-            return
-        }
-        viewModelScope.launch {
-            _styleState.value = StyleAnalysisState.Loading
-            try {
-                val dna = aiService.analyzeReferenceStyle(ref)
-                _styleState.value = StyleAnalysisState.Success(dna)
-                emitMessage("سبک مرجع با موفقیت استخراج شد.")
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "Style analysis timed out", e)
-                _styleState.value = StyleAnalysisState.Error("زمان تحلیل سبک به پایان رسید. دوباره تلاش کنید.")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Style analysis failed", e)
-                _styleState.value = StyleAnalysisState.Error(e.toPersianAiError())
-            }
-        }
-    }
-
-    fun generateAiIcon() {
-        val form = _aiForm.value
-        val ref = form.referenceBitmap
-        if (ref == null) {
-            _aiGenState.value = AiGenState.Error("لطفاً ابتدا یک عکس مرجع انتخاب کنید.")
-            return
-        }
-        if (form.appName.isBlank()) {
-            _aiGenState.value = AiGenState.Error("لطفاً نام اپلیکیشن مورد نظر را بنویسید.")
-            return
-        }
-
-        val dna = (_styleState.value as? StyleAnalysisState.Success)?.dna
-        viewModelScope.launch {
-            _aiGenState.value = AiGenState.Loading
-            try {
-                val rawBmp = aiService.generateCustomIcon(
-                    referenceBitmap = ref,
-                    appName = form.appName.trim(),
-                    symbolHint = form.symbolHint.trim().ifBlank { null },
-                    rawLogoBitmap = form.rawLogoBitmap,
-                    shape = form.shape,
-                    targetBgHex = form.selectedBgHex,
-                    styleDna = dna
-                )
-                val masked = withContext(Dispatchers.Default) {
-                    IconRenderer.maskAndExportAiIcon(
-                        rawAiBitmap = rawBmp,
-                        shape = form.shape,
-                        paddingFraction = form.paddingFraction,
-                        autoRemoveFlatBg = form.autoRemoveFlatBg
-                    )
-                }
-                _aiGenState.value = AiGenState.Success(
-                    rawBitmap = rawBmp,
-                    maskedBitmap = masked,
-                    appName = form.appName.trim(),
-                    symbolHint = form.symbolHint.trim()
-                )
-            } catch (e: TimeoutCancellationException) {
-                Log.e(TAG, "AI image gen timed out", e)
-                _aiGenState.value = AiGenState.Error("زمان ساخت آیکون تمام شد (۶۰ ثانیه). لطفاً دوباره امتحان کنید.")
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "AI image gen failed", e)
-                _aiGenState.value = AiGenState.Error(e.toPersianAiError())
-            }
-        }
-    }
-
-    fun openAiResultInStudio() {
-        val result = _aiGenState.value as? AiGenState.Success ?: return
-        _studioAiOverlay.value = result.rawBitmap
-        _studioRawLogo.value = null
-        _studioConfig.update {
-            it.copy(
-                appName = result.appName,
-                shape = _aiForm.value.shape,
-                tilePaddingFraction = _aiForm.value.paddingFraction,
-                autoRemoveAiBg = _aiForm.value.autoRemoveFlatBg
-            )
-        }
-        refreshStudioPreview()
-        _currentTab.value = AppTab.STUDIO
+        loadSampleReference()
+        emitMessage("نمونه چرم دوخت‌دار پیش‌فرض بازگردانی شد.")
     }
 
     // --- Studio actions ---
     fun updateStudioConfig(transform: (StudioConfig) -> StudioConfig) {
         _studioConfig.update(transform)
         refreshStudioPreview()
+        rerenderBatchPreviews()
+    }
+
+    fun applyExtractedColor(hex: String) {
+        updateStudioConfig {
+            it.copy(
+                bgPrimaryHex = hex,
+                bgSecondaryHex = PaletteExtractor.darkenHex(hex, 0.72f)
+            )
+        }
     }
 
     fun setStudioRawLogo(uri: Uri) {
@@ -332,9 +184,8 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
             runCatching { BitmapUtils.decodeUri(appContext, uri, 768) }
                 .onSuccess { bmp ->
                     _studioRawLogo.value = bmp
-                    _studioAiOverlay.value = null
                     refreshStudioPreview()
-                    emitMessage("لوگوی خام روی قالب چرمی قرار گرفت.")
+                    emitMessage("لوگو با دوربری خودکار روی قالب چرمی قرار گرفت.")
                 }
                 .onFailure {
                     emitMessage("خطا در خواندن فایل لوگو.")
@@ -342,9 +193,8 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun clearStudioCustomLayers() {
+    fun clearStudioRawLogo() {
         _studioRawLogo.value = null
-        _studioAiOverlay.value = null
         refreshStudioPreview()
     }
 
@@ -354,14 +204,12 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
                 emitMessage("فایل آیکون یافت نشد.")
                 return@launch
             }
-            _studioAiOverlay.value = bmp
-            _studioRawLogo.value = null
+            _studioRawLogo.value = bmp
             _studioConfig.update {
                 it.copy(
                     appName = icon.appName,
                     shape = IconShape.fromKey(icon.shapeKey),
-                    tilePaddingFraction = 0.04f,
-                    autoRemoveAiBg = false
+                    autoRemoveLogoBg = false
                 )
             }
             refreshStudioPreview()
@@ -372,55 +220,162 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
     private fun refreshStudioPreview() {
         val cfg = _studioConfig.value
         val logo = _studioRawLogo.value
-        val ai = _studioAiOverlay.value
         viewModelScope.launch(Dispatchers.Default) {
             val rendered = IconRenderer.renderStudioIcon(
                 config = cfg,
                 rawLogoBitmap = logo,
-                aiOverlayBitmap = ai,
-                size = 512
+                size = 512,
+                includeSafeZoneOverlay = cfg.showSafeZoneGuide
             )
             _studioPreviewBitmap.value = rendered
         }
     }
 
-    // --- Save / Export / Share ---
-    fun saveAiResultToCollection() {
-        val res = _aiGenState.value as? AiGenState.Success ?: return
+    // Export clean 512x512 PNG without safe-zone overlay
+    private suspend fun renderCleanExportBitmap(): Bitmap = withContext(Dispatchers.Default) {
+        IconRenderer.renderStudioIcon(
+            config = _studioConfig.value,
+            rawLogoBitmap = _studioRawLogo.value,
+            size = 512,
+            includeSafeZoneOverlay = false
+        )
+    }
+
+    // --- Batch converter actions ---
+    fun addBatchLogos(uris: List<Uri>) {
+        if (uris.isEmpty()) return
         viewModelScope.launch {
-            runCatching {
-                repository.saveIconToCollection(
-                    bitmap = res.maskedBitmap,
-                    appName = res.appName,
-                    symbolHint = res.symbolHint,
-                    shape = _aiForm.value.shape,
-                    sourceType = "AI",
-                    bgColorHex = _aiForm.value.selectedBgHex ?: "#22211F"
-                )
-            }.onSuccess {
-                emitMessage("آیکون «${res.appName}» به کلکسیون و پیش‌نمایش اضافه شد.")
-            }.onFailure {
-                emitMessage("ذخیره در کلکسیون ناموفق بود.")
+            val cfg = _studioConfig.value
+            val currentCount = _batchItems.value.size
+            val newItems = mutableListOf<BatchIconItem>()
+            withContext(Dispatchers.IO) {
+                uris.take(12).forEachIndexed { idx, uri ->
+                    runCatching {
+                        val bmp = BitmapUtils.decodeUri(appContext, uri, 640)
+                        val preview = IconRenderer.renderStudioIcon(
+                            config = cfg,
+                            rawLogoBitmap = bmp,
+                            size = 256,
+                            includeSafeZoneOverlay = false
+                        )
+                        newItems.add(
+                            BatchIconItem(
+                                id = batchIdSeq++,
+                                appName = "اپ ${currentCount + idx + 1}",
+                                rawBitmap = bmp,
+                                previewBitmap = preview
+                            )
+                        )
+                    }.onFailure { Log.e(TAG, "Batch decode failed for $uri", it) }
+                }
+            }
+            if (newItems.isNotEmpty()) {
+                _batchItems.update { it + newItems }
+                emitMessage("${newItems.size} لوگو با سبک قفل‌شده آماده تبدیل شد.")
+            } else {
+                emitMessage("خواندن تصاویر انتخابی ناموفق بود.")
             }
         }
     }
 
-    fun saveStudioToCollection(alsoExportGallery: Boolean) {
-        val bmp = _studioPreviewBitmap.value ?: return
+    fun updateBatchItemName(id: Long, newName: String) {
+        _batchItems.update { list ->
+            list.map { if (it.id == id) it.copy(appName = newName) else it }
+        }
+    }
+
+    fun removeBatchItem(id: Long) {
+        _batchItems.update { list -> list.filterNot { it.id == id } }
+    }
+
+    fun clearBatchQueue() {
+        _batchItems.value = emptyList()
+        _batchProgress.value = 0f
+    }
+
+    private fun rerenderBatchPreviews() {
+        val current = _batchItems.value
+        if (current.isEmpty()) return
         val cfg = _studioConfig.value
-        val source = if (_studioAiOverlay.value != null) "AI" else "STUDIO"
+        viewModelScope.launch(Dispatchers.Default) {
+            val updated = current.map { item ->
+                item.copy(
+                    previewBitmap = IconRenderer.renderStudioIcon(
+                        config = cfg,
+                        rawLogoBitmap = item.rawBitmap,
+                        size = 256,
+                        includeSafeZoneOverlay = false
+                    )
+                )
+            }
+            _batchItems.value = updated
+        }
+    }
+
+    fun runBatchConvertAndExport(alsoExportGallery: Boolean) {
+        val items = _batchItems.value
+        if (items.isEmpty() || _batchProcessing.value) return
+        val cfg = _studioConfig.value
+        viewModelScope.launch {
+            _batchProcessing.value = true
+            _batchProgress.value = 0f
+            var savedCount = 0
+            try {
+                items.forEachIndexed { idx, item ->
+                    val finalBmp = withContext(Dispatchers.Default) {
+                        IconRenderer.renderStudioIcon(
+                            config = cfg,
+                            rawLogoBitmap = item.rawBitmap,
+                            size = 512,
+                            includeSafeZoneOverlay = false
+                        )
+                    }
+                    repository.saveIconToCollection(
+                        bitmap = finalBmp,
+                        appName = item.appName,
+                        symbolHint = "تبدیل دسته‌ای لوگو",
+                        shape = cfg.shape,
+                        sourceType = "LOGO",
+                        bgColorHex = cfg.bgPrimaryHex
+                    )
+                    if (alsoExportGallery) {
+                        repository.exportPngToGallery(finalBmp, item.appName)
+                    }
+                    savedCount++
+                    _batchProgress.value = (idx + 1).toFloat() / items.size.toFloat()
+                }
+                _batchItems.value = emptyList()
+                emitMessage(
+                    if (alsoExportGallery) "$savedCount آیکون در کلکسیون و گالری (Pictures/IconPro) ذخیره شد."
+                    else "$savedCount آیکون به کلکسیون اضافه شد."
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "Batch conversion failed", e)
+                emitMessage("خطا در تبدیل دسته‌ای: ${e.localizedMessage ?: "نامشخص"}")
+            } finally {
+                _batchProcessing.value = false
+                _batchProgress.value = 0f
+            }
+        }
+    }
+
+    // --- Save / Export / Share ---
+    fun saveStudioToCollection(alsoExportGallery: Boolean) {
+        val cfg = _studioConfig.value
+        val source = if (_studioRawLogo.value != null) "LOGO" else "STUDIO"
         viewModelScope.launch {
             runCatching {
+                val cleanBmp = renderCleanExportBitmap()
                 repository.saveIconToCollection(
-                    bitmap = bmp,
+                    bitmap = cleanBmp,
                     appName = cfg.appName,
-                    symbolHint = cfg.glyph.labelFa,
+                    symbolHint = if (source == "LOGO") "لوگوی تبدیل‌شده" else cfg.glyph.labelFa,
                     shape = cfg.shape,
                     sourceType = source,
                     bgColorHex = cfg.bgPrimaryHex
                 )
                 if (alsoExportGallery) {
-                    repository.exportPngToGallery(bmp, cfg.appName).getOrThrow()
+                    repository.exportPngToGallery(cleanBmp, cfg.appName).getOrThrow()
                 }
             }.onSuccess {
                 emitMessage(
@@ -433,6 +388,22 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    fun exportAllCollectionToGallery() {
+        val all = savedIcons.value
+        if (all.isEmpty() || _batchExporting.value) return
+        viewModelScope.launch {
+            _batchExporting.value = true
+            runCatching { repository.exportAllIconsToGallery(all) }
+                .onSuccess { count ->
+                    emitMessage("$count آیکون در پوشه Pictures/IconPro گالری ذخیره شد.")
+                }
+                .onFailure {
+                    emitMessage("خطا در ذخیره دسته‌ای گالری.")
+                }
+            _batchExporting.value = false
+        }
+    }
+
     fun exportBitmapToGallery(bitmap: Bitmap, name: String) {
         viewModelScope.launch {
             repository.exportPngToGallery(bitmap, name)
@@ -441,6 +412,16 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
                     Log.e(TAG, "Gallery export failed", err)
                     emitMessage("خطا در ذخیره گالری: ${err.localizedMessage ?: "نامشخص"}")
                 }
+        }
+    }
+
+    fun shareStudioIcon(onIntentReady: (Intent) -> Unit) {
+        viewModelScope.launch {
+            runCatching {
+                val cleanBmp = renderCleanExportBitmap()
+                repository.createShareIntent(cleanBmp, _studioConfig.value.appName)
+            }.onSuccess(onIntentReady)
+                .onFailure { emitMessage("آماده‌سازی فایل اشتراک‌گذاری ناموفق بود.") }
         }
     }
 
@@ -465,7 +446,6 @@ class IconProViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    // --- Launcher Preview actions ---
     fun updateLauncherState(transform: (LauncherPreviewState) -> LauncherPreviewState) {
         _launcherState.update(transform)
     }

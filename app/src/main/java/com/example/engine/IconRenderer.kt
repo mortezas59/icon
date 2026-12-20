@@ -13,6 +13,7 @@ import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.PorterDuffXfermode
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import java.util.ArrayDeque
@@ -21,31 +22,62 @@ import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 object IconRenderer {
     const val DEFAULT_SIZE = 512
 
-    private var cachedNoiseShader: BitmapShader? = null
+    private var cachedLeatherShader: BitmapShader? = null
 
-    private fun getLeatherNoiseShader(): BitmapShader {
-        cachedNoiseShader?.let { return it }
+    /**
+     * Generates a seamless procedural pebble-leather grain texture (Voronoi-style rounded cells
+     * with soft top-left specular micro-highlights and recessed dark creases).
+     */
+    private fun getPebbleLeatherShader(): BitmapShader {
+        cachedLeatherShader?.let { return it }
         val s = 128
+        val numCells = 96
+        val rng = Random(2026)
+        val cellX = FloatArray(numCells) { rng.nextFloat() * s }
+        val cellY = FloatArray(numCells) { rng.nextFloat() * s }
+
         val bmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888)
-        val rng = Random(4242)
         val pixels = IntArray(s * s)
+
         for (y in 0 until s) {
             for (x in 0 until s) {
-                val cellWave = (sin(x * 0.42) * cos(y * 0.46) * 0.5 + 0.5)
-                val fine = rng.nextFloat() * 0.65f + cellWave.toFloat() * 0.35f
-                val alpha = (fine * 28f).toInt().coerceIn(0, 32)
-                val bright = if (fine > 0.56f) 255 else 0
-                pixels[y * s + x] = Color.argb(alpha, bright, bright, bright)
+                var d1 = Float.MAX_VALUE
+                var d2 = Float.MAX_VALUE
+                var bestDx = 0f
+                var bestDy = 0f
+                for (i in 0 until numCells) {
+                    var dx = abs(x - cellX[i])
+                    var dy = abs(y - cellY[i])
+                    if (dx > s / 2f) dx = s - dx
+                    if (dy > s / 2f) dy = s - dy
+                    val d = sqrt(dx * dx + dy * dy)
+                    if (d < d1) {
+                        d2 = d1
+                        d1 = d
+                        bestDx = x - cellX[i]
+                        bestDy = y - cellY[i]
+                    } else if (d < d2) {
+                        d2 = d
+                    }
+                }
+                val edge = (d2 - d1).coerceIn(0f, 6f) / 6f // 0 at crease, 1 inside pebble
+                val fine = rng.nextFloat() * 0.18f
+                val lightBias = if (bestDx + bestDy < 0) 1.0f else -0.6f
+                val delta = ((edge - 0.42f) * 32f + fine * 14f * lightBias).toInt()
+                val alpha = abs(delta).coerceIn(0, 38)
+                val shade = if (delta >= 0) 255 else 0
+                pixels[y * s + x] = Color.argb(alpha, shade, shade, shade)
             }
         }
         bmp.setPixels(pixels, 0, s, 0, 0, s, s)
         return BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).also {
-            cachedNoiseShader = it
+            cachedLeatherShader = it
         }
     }
 
@@ -53,21 +85,21 @@ object IconRenderer {
         val path = Path()
         val w = rect.width()
         val h = rect.height()
+        val cx = rect.centerX()
+        val cy = rect.centerY()
         when (shape) {
             IconShape.CIRCLE -> {
                 path.addOval(rect, Path.Direction.CW)
             }
             IconShape.ROUNDED -> {
-                val r = min(w, h) * 0.24f
+                val r = min(w, h) * 0.25f
                 path.addRoundRect(rect, r, r, Path.Direction.CW)
             }
             IconShape.SQUIRCLE -> {
-                val cx = rect.centerX()
-                val cy = rect.centerY()
                 val rx = w / 2f
                 val ry = h / 2f
-                val n = 4.2 // Smooth iOS/Smart Launcher superellipse
-                val steps = 96
+                val n = 4.25 // Smooth luxury squircle matching reference pack
+                val steps = 100
                 for (i in 0..steps) {
                     val theta = 2.0 * Math.PI * i / steps
                     val cosT = cos(theta)
@@ -75,6 +107,36 @@ object IconRenderer {
                     val x = cx + (if (cosT >= 0) 1 else -1) * abs(cosT).pow(2.0 / n).toFloat() * rx
                     val y = cy + (if (sinT >= 0) 1 else -1) * abs(sinT).pow(2.0 / n).toFloat() * ry
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                path.close()
+            }
+            IconShape.TEARDROP -> {
+                val rx = w / 2f
+                val radii = floatArrayOf(
+                    rx, rx,       // top-left
+                    rx, rx,       // top-right
+                    rx * 0.28f, rx * 0.28f, // bottom-right point
+                    rx, rx        // bottom-left
+                )
+                path.addRoundRect(rect, radii, Path.Direction.CW)
+            }
+            IconShape.HEXAGON -> {
+                val r = min(w, h) * 0.49f
+                val points = (0 until 6).map { i ->
+                    val ang = Math.toRadians(60.0 * i - 30.0)
+                    (cx + cos(ang).toFloat() * r) to (cy + sin(ang).toFloat() * r)
+                }
+                val cornerPull = 0.16f
+                for (i in 0 until 6) {
+                    val prev = points[(i + 5) % 6]
+                    val curr = points[i]
+                    val next = points[(i + 1) % 6]
+                    val p1x = curr.first + (prev.first - curr.first) * cornerPull
+                    val p1y = curr.second + (prev.second - curr.second) * cornerPull
+                    val p2x = curr.first + (next.first - curr.first) * cornerPull
+                    val p2y = curr.second + (next.second - curr.second) * cornerPull
+                    if (i == 0) path.moveTo(p1x, p1y) else path.lineTo(p1x, p1y)
+                    path.quadTo(curr.first, curr.second, p2x, p2y)
                 }
                 path.close()
             }
@@ -88,175 +150,278 @@ object IconRenderer {
     fun renderStudioIcon(
         config: StudioConfig,
         rawLogoBitmap: Bitmap? = null,
-        aiOverlayBitmap: Bitmap? = null,
-        size: Int = DEFAULT_SIZE
+        size: Int = DEFAULT_SIZE,
+        includeSafeZoneOverlay: Boolean = false
     ): Bitmap {
-        // If AI image is placed inside the studio frame, mask & apply Smart Launcher padding cleanly
-        if (aiOverlayBitmap != null) {
-            return maskAndExportAiIcon(
-                rawAiBitmap = aiOverlayBitmap,
-                shape = config.shape,
-                paddingFraction = config.tilePaddingFraction,
-                autoRemoveFlatBg = config.autoRemoveAiBg,
-                outputSize = size
-            )
-        }
-
         val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
 
-        val pad = size * config.tilePaddingFraction.coerceIn(0.02f, 0.22f)
+        val pad = size * config.tilePaddingFraction.coerceIn(0.03f, 0.22f)
         val tileRect = RectF(pad, pad, size - pad, size - pad)
-        val tilePath = buildShapePath(tileRect, if (config.shape == IconShape.NONE) IconShape.SQUIRCLE else config.shape)
+        val activeShape = if (config.shape == IconShape.NONE) IconShape.SQUIRCLE else config.shape
+        val tilePath = buildShapePath(tileRect, activeShape)
 
-        val primaryColor = safeParseColor(config.bgPrimaryHex, Color.rgb(34, 33, 31))
-        val secondaryColor = config.bgSecondaryHex?.let { safeParseColor(it, darken(primaryColor, 0.8f)) }
-            ?: darken(primaryColor, 0.78f)
+        val primaryColor = safeParseColor(config.bgPrimaryHex, Color.rgb(35, 34, 32))
+        val secondaryColor = config.bgSecondaryHex?.let { safeParseColor(it, darken(primaryColor, 0.72f)) }
+            ?: darken(primaryColor, 0.72f)
 
-        // 1. Soft natural contact shadow underneath tile
+        // 1. Soft natural contact shadow underneath tile (calibrated to stay inside 512x512 canvas)
         if (config.shape != IconShape.NONE) {
             val shadowRect = RectF(tileRect).apply { offset(0f, size * 0.018f) }
-            val shadowPath = buildShapePath(shadowRect, config.shape)
+            val shadowPath = buildShapePath(shadowRect, activeShape)
             val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.argb((110 * config.bevelIntensity.coerceIn(0.2f, 1f)).toInt(), 0, 0, 0)
-                maskFilter = BlurMaskFilter(size * 0.028f, BlurMaskFilter.Blur.NORMAL)
+                color = Color.argb((120 * config.bevelIntensity.coerceIn(0.2f, 1f)).toInt(), 0, 0, 0)
+                maskFilter = BlurMaskFilter(size * 0.026f, BlurMaskFilter.Blur.NORMAL)
             }
             canvas.drawPath(shadowPath, shadowPaint)
         }
 
-        // 2. Tile base gradient + tactile texture clipped strictly inside shape
+        // 2. Clipped Tile Interior (gradient + optional two-tone top band + tactile grain + pillowed bevel + stitch)
         canvas.save()
         canvas.clipPath(tilePath)
 
-        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                tileRect.left,
-                tileRect.top,
-                tileRect.right,
-                tileRect.bottom,
-                primaryColor,
-                secondaryColor,
-                Shader.TileMode.CLAMP
-            )
-        }
-        canvas.drawRect(tileRect, bgPaint)
+        if (config.shape != IconShape.NONE) {
+            // Base rich linear gradient
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = LinearGradient(
+                    tileRect.left,
+                    tileRect.top,
+                    tileRect.right,
+                    tileRect.bottom,
+                    primaryColor,
+                    secondaryColor,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(tileRect, bgPaint)
 
-        // Texture overlay
-        when (config.texture) {
-            IconTexture.LEATHER -> {
-                val noisePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = getLeatherNoiseShader()
-                    alpha = 235
-                }
-                canvas.drawRect(tileRect, noisePaint)
-            }
-            IconTexture.CLAY -> {
-                val sheen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(
-                        tileRect.left + tileRect.width() * 0.32f,
-                        tileRect.top + tileRect.height() * 0.24f,
-                        tileRect.width() * 0.9f,
-                        Color.argb(48, 255, 250, 240),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP
-                    )
-                }
-                canvas.drawRect(tileRect, sheen)
-            }
-            IconTexture.SATIN -> {
-                val satin = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            // Optional Two-Tone Top Band (just like the red Calendar tile in the user's sample!)
+            if (config.topBandEnabled) {
+                val bandColor = safeParseColor(config.topBandColorHex, Color.rgb(201, 45, 33))
+                val bandBottom = tileRect.top + tileRect.height() * 0.27f
+                val bandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     shader = LinearGradient(
                         tileRect.left,
                         tileRect.top,
                         tileRect.left,
-                        tileRect.bottom,
-                        intArrayOf(
-                            Color.argb(45, 255, 255, 255),
-                            Color.argb(0, 255, 255, 255),
-                            Color.argb(48, 0, 0, 0)
-                        ),
-                        floatArrayOf(0f, 0.5f, 1f),
+                        bandBottom,
+                        lighten(bandColor, 1.08f),
+                        darken(bandColor, 0.85f),
                         Shader.TileMode.CLAMP
                     )
                 }
-                canvas.drawRect(tileRect, satin)
+                canvas.drawRect(tileRect.left, tileRect.top, tileRect.right, bandBottom, bandPaint)
+                // Crisp embossed separation crease under top band
+                val creasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(95, 0, 0, 0)
+                    strokeWidth = size * 0.009f
+                }
+                canvas.drawLine(tileRect.left, bandBottom, tileRect.right, bandBottom, creasePaint)
             }
-        }
 
-        // Pillowed bevel cushion lighting
-        val bevel = config.bevelIntensity.coerceIn(0f, 1f)
-        if (bevel > 0.01f) {
-            val topGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = size * 0.055f
-                color = Color.argb((85 * bevel).toInt(), 255, 250, 240)
-                maskFilter = BlurMaskFilter(size * 0.032f, BlurMaskFilter.Blur.NORMAL)
+            // Surface Texture Pass
+            when (config.texture) {
+                IconTexture.LEATHER -> {
+                    val grain = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = getPebbleLeatherShader()
+                        alpha = 245
+                    }
+                    canvas.drawRect(tileRect, grain)
+                }
+                IconTexture.CLAY -> {
+                    val clay = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = RadialGradient(
+                            tileRect.left + tileRect.width() * 0.30f,
+                            tileRect.top + tileRect.height() * 0.22f,
+                            tileRect.width() * 0.92f,
+                            Color.argb(56, 255, 250, 238),
+                            Color.TRANSPARENT,
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(tileRect, clay)
+                }
+                IconTexture.SATIN -> {
+                    val satin = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            tileRect.left,
+                            tileRect.top,
+                            tileRect.right,
+                            tileRect.bottom,
+                            intArrayOf(
+                                Color.argb(46, 255, 255, 255),
+                                Color.argb(0, 255, 255, 255),
+                                Color.argb(58, 0, 0, 0)
+                            ),
+                            floatArrayOf(0f, 0.48f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(tileRect, satin)
+                }
+                IconTexture.FROSTED -> {
+                    val frosted = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(
+                            tileRect.left,
+                            tileRect.top,
+                            tileRect.right,
+                            tileRect.bottom,
+                            Color.argb(72, 255, 255, 255),
+                            Color.argb(18, 255, 255, 255),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(tileRect, frosted)
+                    val innerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        style = Paint.Style.STROKE
+                        strokeWidth = size * 0.012f
+                        color = Color.argb(95, 255, 255, 255)
+                    }
+                    canvas.drawPath(tilePath, innerBorder)
+                }
             }
-            canvas.save()
-            canvas.translate(0f, size * 0.01f)
-            canvas.drawPath(tilePath, topGlow)
-            canvas.restore()
 
-            val rimDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = size * 0.06f
-                color = Color.argb((125 * bevel).toInt(), 0, 0, 0)
-                maskFilter = BlurMaskFilter(size * 0.036f, BlurMaskFilter.Blur.NORMAL)
-            }
-            canvas.save()
-            canvas.translate(0f, -size * 0.012f)
-            canvas.drawPath(tilePath, rimDark)
-            canvas.restore()
-        }
+            // Pillowed Cushion Bevel Lighting (Dual-Pass Highlight + Deep Rim Shadow)
+            val bevel = config.bevelIntensity.coerceIn(0f, 1f)
+            if (bevel > 0.01f) {
+                val topGlow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = size * 0.064f
+                    color = Color.argb((95 * bevel).toInt(), 255, 249, 236)
+                    maskFilter = BlurMaskFilter(size * 0.032f, BlurMaskFilter.Blur.NORMAL)
+                }
+                canvas.save()
+                canvas.translate(size * 0.008f, size * 0.014f)
+                canvas.drawPath(tilePath, topGlow)
+                canvas.restore()
 
-        // Delicate embossed double-stitched border seam matching reference style
-        if (config.showStitchedSeam) {
-            val inset = tileRect.width() * 0.058f
-            val seamRect = RectF(
-                tileRect.left + inset,
-                tileRect.top + inset,
-                tileRect.right - inset,
-                tileRect.bottom - inset
-            )
-            val seamPath = buildShapePath(seamRect, if (config.shape == IconShape.NONE) IconShape.SQUIRCLE else config.shape)
-            val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = size * 0.009f
-                color = Color.argb(90, 0, 0, 0)
+                val rimDark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = size * 0.068f
+                    color = Color.argb((138 * bevel).toInt(), 0, 0, 0)
+                    maskFilter = BlurMaskFilter(size * 0.035f, BlurMaskFilter.Blur.NORMAL)
+                }
+                canvas.save()
+                canvas.translate(-size * 0.006f, -size * 0.014f)
+                canvas.drawPath(tilePath, rimDark)
+                canvas.restore()
             }
-            canvas.drawPath(seamPath, groovePaint)
 
-            val stitchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeWidth = size * 0.005f
-                color = Color.argb(72, 255, 248, 232)
-                pathEffect = DashPathEffect(floatArrayOf(size * 0.022f, size * 0.016f), 0f)
+            // Embossed Double-Stitched Seam matching reference leather icon pack
+            if (config.showStitchedSeam) {
+                val inset = tileRect.width() * 0.056f
+                val seamRect = RectF(
+                    tileRect.left + inset,
+                    tileRect.top + inset,
+                    tileRect.right - inset,
+                    tileRect.bottom - inset
+                )
+                val seamPath = buildShapePath(seamRect, activeShape)
+
+                // Recessed leather groove
+                val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = size * 0.012f
+                    color = Color.argb(92, 0, 0, 0)
+                    maskFilter = BlurMaskFilter(size * 0.005f, BlurMaskFilter.Blur.NORMAL)
+                }
+                canvas.drawPath(seamPath, groovePaint)
+
+                // Crisp light highlight rim beside groove
+                val rimHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = size * 0.005f
+                    color = Color.argb(58, 255, 248, 232)
+                }
+                val outerHighlightRect = RectF(seamRect).apply { inset(-size * 0.006f, -size * 0.006f) }
+                canvas.drawPath(buildShapePath(outerHighlightRect, activeShape), rimHighlight)
+
+                // Delicate double-stitched thread dashes
+                val stitchPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = size * 0.0055f
+                    strokeCap = Paint.Cap.ROUND
+                    color = Color.argb(105, 250, 242, 224)
+                    pathEffect = DashPathEffect(floatArrayOf(size * 0.022f, size * 0.017f), 0f)
+                }
+                canvas.drawPath(seamPath, stitchPaint)
             }
-            canvas.drawPath(seamPath, stitchPaint)
         }
 
         canvas.restore()
 
-        // 3. Foreground symbol (raw logo OR crisp embossed built-in glyph)
+        // 3. Foreground Symbol (Smart cutout raw logo OR embossed built-in glyph)
         val glyphColor = safeParseColor(config.symbolColorHex, Color.rgb(243, 233, 214))
-        val symBoxSize = tileRect.width() * config.symbolScale.coerceIn(0.32f, 0.78f)
+        val symBoxSize = tileRect.width() * config.symbolScale.coerceIn(0.32f, 0.80f)
+        val centerYOffset = if (config.topBandEnabled) tileRect.height() * 0.06f else 0f
         val symRect = RectF(
             tileRect.centerX() - symBoxSize / 2f,
-            tileRect.centerY() - symBoxSize / 2f,
+            tileRect.centerY() + centerYOffset - symBoxSize / 2f,
             tileRect.centerX() + symBoxSize / 2f,
-            tileRect.centerY() + symBoxSize / 2f
+            tileRect.centerY() + centerYOffset + symBoxSize / 2f
         )
 
         if (rawLogoBitmap != null) {
-            drawRawLogoOnTile(canvas, rawLogoBitmap, symRect, glyphColor, config.rawLogoMode, size)
+            val cleaned = cutoutAndCropLogo(
+                src = rawLogoBitmap,
+                removeBg = config.autoRemoveLogoBg,
+                tolerance = config.bgRemovalTolerance
+            )
+            drawTactileRawLogo(
+                canvas = canvas,
+                logo = cleaned,
+                dest = symRect,
+                tintColor = glyphColor,
+                mode = config.rawLogoMode,
+                totalSize = size
+            )
         } else {
-            drawEmbossedGlyph(canvas, config.glyph, symRect, glyphColor, size, config.accentDotEnabled, safeParseColor(config.accentColorHex, Color.rgb(224, 66, 50)))
+            drawEmbossedGlyph(
+                canvas = canvas,
+                glyph = config.glyph,
+                bounds = symRect,
+                color = glyphColor,
+                totalSize = size,
+                accentEnabled = config.accentDotEnabled,
+                accentColor = safeParseColor(config.accentColorHex, Color.rgb(224, 66, 50))
+            )
+        }
+
+        // Optional Smart Launcher 72% Safe Zone preview guide (never saved in exported PNG!)
+        if (includeSafeZoneOverlay) {
+            val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+                color = Color.argb(195, 243, 233, 214)
+                pathEffect = DashPathEffect(floatArrayOf(12f, 10f), 0f)
+            }
+            val safeMargin = size * 0.14f
+            canvas.drawRect(safeMargin, safeMargin, size - safeMargin, size - safeMargin, guidePaint)
+            canvas.drawCircle(size / 2f, size / 2f, (size - safeMargin * 2) / 2f, guidePaint)
         }
 
         return out
     }
 
-    private fun drawRawLogoOnTile(
+    /**
+     * Automatically removes uniform outer background around any raw logo / app icon screenshot
+     * using edge BFS flood-fill with adjustable tolerance, then tightly crops to optical bounds.
+     */
+    fun cutoutAndCropLogo(src: Bitmap, removeBg: Boolean, tolerance: Int = 46): Bitmap {
+        val working = if (removeBg) {
+            removeUniformBackground(src, tolerance.coerceIn(10, 120))
+        } else {
+            src
+        }
+        val bounds = findContentBounds(working)
+        return if (bounds != null && bounds.width() > 24 && bounds.height() > 24) {
+            Bitmap.createBitmap(working, bounds.left, bounds.top, bounds.width(), bounds.height())
+        } else {
+            working
+        }
+    }
+
+    private fun drawTactileRawLogo(
         canvas: Canvas,
         logo: Bitmap,
         dest: RectF,
@@ -276,21 +441,61 @@ object IconRenderer {
             drawRect.right = dest.centerX() + w / 2f
         }
 
-        // Raised shadow behind logo
+        // Raised cast shadow underneath embossed logo
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            colorFilter = PorterDuffColorFilter(Color.argb(120, 0, 0, 0), PorterDuff.Mode.SRC_IN)
-            maskFilter = BlurMaskFilter(totalSize * 0.016f, BlurMaskFilter.Blur.NORMAL)
+            colorFilter = PorterDuffColorFilter(Color.argb(135, 0, 0, 0), PorterDuff.Mode.SRC_IN)
+            maskFilter = BlurMaskFilter(totalSize * 0.018f, BlurMaskFilter.Blur.NORMAL)
         }
         canvas.save()
-        canvas.translate(0f, totalSize * 0.014f)
+        canvas.translate(0f, totalSize * 0.016f)
         canvas.drawBitmap(logo, null, drawRect, shadowPaint)
         canvas.restore()
 
-        val logoPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        if (mode == RawLogoRenderMode.EMBOSSED_TINT) {
-            logoPaint.colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+        // Slight top-left highlight bevel behind embossed modes for real clay relief feel
+        if (mode != RawLogoRenderMode.ORIGINAL_RELIEF) {
+            val hiPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = PorterDuffColorFilter(Color.argb(72, 255, 252, 244), PorterDuff.Mode.SRC_IN)
+                maskFilter = BlurMaskFilter(totalSize * 0.008f, BlurMaskFilter.Blur.NORMAL)
+            }
+            canvas.save()
+            canvas.translate(-totalSize * 0.005f, -totalSize * 0.006f)
+            canvas.drawBitmap(logo, null, drawRect, hiPaint)
+            canvas.restore()
         }
-        canvas.drawBitmap(logo, null, drawRect, logoPaint)
+
+        val mainPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        when (mode) {
+            RawLogoRenderMode.EMBOSSED_IVORY -> {
+                mainPaint.colorFilter = PorterDuffColorFilter(tintColor, PorterDuff.Mode.SRC_IN)
+                canvas.drawBitmap(logo, null, drawRect, mainPaint)
+            }
+            RawLogoRenderMode.BRUSHED_METAL -> {
+                val layerId = canvas.saveLayer(drawRect, null)
+                canvas.drawBitmap(logo, null, drawRect, mainPaint)
+                val metalPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+                    shader = LinearGradient(
+                        drawRect.left,
+                        drawRect.top,
+                        drawRect.right,
+                        drawRect.bottom,
+                        intArrayOf(
+                            Color.rgb(235, 238, 242),
+                            Color.rgb(154, 159, 166),
+                            Color.rgb(212, 216, 222),
+                            Color.rgb(112, 117, 125)
+                        ),
+                        floatArrayOf(0f, 0.38f, 0.65f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(drawRect, metalPaint)
+                canvas.restoreToCount(layerId)
+            }
+            RawLogoRenderMode.ORIGINAL_RELIEF -> {
+                canvas.drawBitmap(logo, null, drawRect, mainPaint)
+            }
+        }
     }
 
     private fun drawEmbossedGlyph(
@@ -302,9 +507,8 @@ object IconRenderer {
         accentEnabled: Boolean,
         accentColor: Int
     ) {
-        // Subtle tactile shadow pass
         val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            this.color = Color.argb(125, 0, 0, 0)
+            this.color = Color.argb(135, 0, 0, 0)
             style = Paint.Style.FILL
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
@@ -318,23 +522,22 @@ object IconRenderer {
         }
 
         canvas.save()
-        canvas.translate(0f, totalSize * 0.014f)
+        canvas.translate(0f, totalSize * 0.015f)
         drawGlyphGeometry(canvas, glyph, bounds, shadowPaint, isShadow = true, accentColor)
         canvas.restore()
 
         drawGlyphGeometry(canvas, glyph, bounds, mainPaint, isShadow = false, accentColor)
 
         if (accentEnabled) {
-            val dotR = bounds.width() * 0.085f
-            val dotX = bounds.right - dotR * 0.4f
+            val dotR = bounds.width() * 0.088f
+            val dotX = bounds.right - dotR * 0.3f
             val dotY = bounds.top + dotR * 0.7f
             val dotShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                this.color = Color.argb(100, 0, 0, 0)
+                this.color = Color.argb(110, 0, 0, 0)
                 maskFilter = BlurMaskFilter(totalSize * 0.01f, BlurMaskFilter.Blur.NORMAL)
             }
             canvas.drawCircle(dotX, dotY + totalSize * 0.006f, dotR, dotShadow)
-            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = accentColor }
-            canvas.drawCircle(dotX, dotY, dotR, dotPaint)
+            canvas.drawCircle(dotX, dotY, dotR, Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = accentColor })
         }
     }
 
@@ -361,10 +564,27 @@ object IconRenderer {
             BuiltInGlyph.CAMERA -> {
                 canvas.drawCircle(cx, cy, w * 0.34f, stroke)
                 val inner = Paint(basePaint).apply {
-                    if (!isShadow) color = Color.rgb(122, 125, 130)
+                    if (!isShadow) color = Color.rgb(126, 129, 134)
                 }
                 canvas.drawCircle(cx, cy, w * 0.18f, inner)
-                canvas.drawCircle(b.right - w * 0.13f, b.top + w * 0.14f, w * 0.06f, accentPaint)
+                canvas.drawCircle(b.right - w * 0.13f, b.top + w * 0.14f, w * 0.062f, accentPaint)
+            }
+            BuiltInGlyph.INSTAGRAM -> {
+                val frame = RectF(b.left + w * 0.1f, b.top + w * 0.1f, b.right - w * 0.1f, b.bottom - w * 0.1f)
+                val frameStroke = Paint(stroke).apply { strokeWidth = w * 0.085f }
+                canvas.drawRoundRect(frame, w * 0.24f, w * 0.24f, frameStroke)
+                canvas.drawCircle(cx, cy, w * 0.2f, frameStroke)
+                canvas.drawCircle(b.right - w * 0.26f, b.top + w * 0.26f, w * 0.055f, basePaint)
+            }
+            BuiltInGlyph.TELEGRAM -> {
+                val p = Path().apply {
+                    moveTo(b.right - w * 0.08f, b.top + w * 0.14f)
+                    lineTo(b.left + w * 0.08f, cy + w * 0.04f)
+                    lineTo(cx - w * 0.04f, cy + w * 0.16f)
+                    lineTo(b.right - w * 0.18f, b.bottom - w * 0.12f)
+                    close()
+                }
+                canvas.drawPath(p, basePaint)
             }
             BuiltInGlyph.PHONE -> {
                 val p = Path().apply {
@@ -423,7 +643,7 @@ object IconRenderer {
                 p.close()
                 canvas.drawPath(p, basePaint)
                 val hole = Paint(basePaint).apply {
-                    if (!isShadow) color = Color.rgb(120, 122, 126)
+                    if (!isShadow) color = Color.rgb(122, 125, 130)
                 }
                 canvas.drawCircle(cx, cy, w * 0.16f, hole)
             }
@@ -432,7 +652,7 @@ object IconRenderer {
                 canvas.drawRoundRect(r, w * 0.09f, w * 0.09f, basePaint)
                 val flap = Paint(stroke).apply {
                     strokeWidth = w * 0.055f
-                    if (!isShadow) color = Color.argb(120, 28, 32, 42)
+                    if (!isShadow) color = Color.argb(125, 28, 32, 42)
                 }
                 val p = Path().apply {
                     moveTo(r.left + w * 0.06f, r.top + w * 0.06f)
@@ -442,12 +662,21 @@ object IconRenderer {
                 canvas.drawPath(p, flap)
             }
             BuiltInGlyph.CALENDAR -> {
-                val card = RectF(b.left + w * 0.1f, b.top + w * 0.18f, b.right - w * 0.1f, b.bottom - w * 0.1f)
-                canvas.drawRoundRect(card, w * 0.12f, w * 0.12f, basePaint)
-                val bar = Paint(stroke).apply { strokeWidth = w * 0.08f }
-                canvas.drawLine(b.left + w * 0.3f, b.top + w * 0.09f, b.left + w * 0.3f, b.top + w * 0.26f, bar)
-                canvas.drawLine(b.right - w * 0.3f, b.top + w * 0.09f, b.right - w * 0.3f, b.top + w * 0.26f, bar)
-                canvas.drawCircle(cx, b.bottom - w * 0.26f, w * 0.075f, accentPaint)
+                val cellS = w * 0.19f
+                val gap = w * 0.08f
+                for (row in 0..1) {
+                    for (col in -1..1) {
+                        val rx = cx + col * (cellS + gap)
+                        val ry = cy - w * 0.10f + row * (cellS + gap)
+                        canvas.drawRoundRect(
+                            RectF(rx - cellS / 2f, ry - cellS / 2f, rx + cellS / 2f, ry + cellS / 2f),
+                            w * 0.04f,
+                            w * 0.04f,
+                            basePaint
+                        )
+                    }
+                }
+                canvas.drawCircle(cx, b.bottom - w * 0.14f, w * 0.065f, accentPaint)
             }
             BuiltInGlyph.MUSIC -> {
                 val s = Paint(stroke).apply { strokeWidth = w * 0.095f }
@@ -555,14 +784,21 @@ object IconRenderer {
                 canvas.drawPath(p, basePaint)
             }
             BuiltInGlyph.GALLERY -> {
-                val colors = intArrayOf(0xFFE53935.toInt(), 0xFFFFB300.toInt(), 0xFF43A047.toInt(), 0xFF00ACC1.toInt(), 0xFF1E88E5.toInt(), 0xFF8E24AA.toInt())
+                val colors = intArrayOf(
+                    0xFFE53935.toInt(),
+                    0xFFFFB300.toInt(),
+                    0xFF43A047.toInt(),
+                    0xFF00ACC1.toInt(),
+                    0xFF1E88E5.toInt(),
+                    0xFF8E24AA.toInt()
+                )
                 for (i in 0 until 6) {
                     canvas.save()
                     canvas.rotate(i * 60f, cx, cy)
                     val petalPaint = Paint(basePaint).apply {
                         if (!isShadow) {
                             color = colors[i]
-                            alpha = 220
+                            alpha = 215
                         }
                     }
                     canvas.drawOval(RectF(cx - w * 0.12f, cy - w * 0.4f, cx + w * 0.12f, cy - w * 0.04f), petalPaint)
@@ -597,64 +833,7 @@ object IconRenderer {
         }
     }
 
-    /**
-     * Masks an AI-generated icon into an exact Smart Launcher-compatible shape with uniform padding
-     * and optional automatic flood-fill removal of flat neutral outer backgrounds.
-     */
-    fun maskAndExportAiIcon(
-        rawAiBitmap: Bitmap,
-        shape: IconShape,
-        paddingFraction: Float = 0.08f,
-        autoRemoveFlatBg: Boolean = true,
-        outputSize: Int = DEFAULT_SIZE
-    ): Bitmap {
-        val working = if (autoRemoveFlatBg) {
-            removeFlatOuterBackground(rawAiBitmap)
-        } else {
-            rawAiBitmap
-        }
-
-        // Compute tight bounding box of opaque content so icons scale identically across the grid
-        val contentBounds = findContentBounds(working)
-        val cropped = if (contentBounds != null && contentBounds.width() > 32 && contentBounds.height() > 32) {
-            Bitmap.createBitmap(
-                working,
-                contentBounds.left,
-                contentBounds.top,
-                contentBounds.width(),
-                contentBounds.height()
-            )
-        } else {
-            working
-        }
-
-        val out = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val pad = outputSize * paddingFraction.coerceIn(0.02f, 0.22f)
-        val destRect = RectF(pad, pad, outputSize - pad, outputSize - pad)
-
-        if (shape != IconShape.NONE) {
-            val path = buildShapePath(destRect, shape)
-            val maskBitmap = Bitmap.createBitmap(outputSize, outputSize, Bitmap.Config.ARGB_8888)
-            val maskCanvas = Canvas(maskBitmap)
-            maskCanvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-
-            val drawPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            canvas.drawBitmap(cropped, null, destRect, drawPaint)
-
-            val xferPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-            }
-            canvas.drawBitmap(maskBitmap, 0f, 0f, xferPaint)
-            maskBitmap.recycle()
-        } else {
-            canvas.drawBitmap(cropped, null, destRect, Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-        }
-
-        return out
-    }
-
-    private fun removeFlatOuterBackground(src: Bitmap): Bitmap {
+    private fun removeUniformBackground(src: Bitmap, tolerance: Int): Bitmap {
         val w = src.width
         val h = src.height
         val mutable = src.copy(Bitmap.Config.ARGB_8888, true)
@@ -667,15 +846,14 @@ object IconRenderer {
             pixels[(h - 1) * w],
             pixels[(h - 1) * w + (w - 1)]
         )
+        // Skip flood-fill if corners are already mostly transparent
+        if (corners.all { Color.alpha(it) < 25 }) return src
+
         val avgR = corners.map { Color.red(it) }.average().toInt()
         val avgG = corners.map { Color.green(it) }.average().toInt()
         val avgB = corners.map { Color.blue(it) }.average().toInt()
+        if (corners.maxOf { colorDist(it, avgR, avgG, avgB) } > 68) return src
 
-        // Only remove if corners are fairly uniform (i.e., flat neutral studio backdrop)
-        val cornerSpread = corners.maxOf { colorDist(it, avgR, avgG, avgB) }
-        if (cornerSpread > 55) return src
-
-        val tolerance = 48
         val visited = BooleanArray(w * h)
         val queue = ArrayDeque<Int>()
 
@@ -683,7 +861,8 @@ object IconRenderer {
             if (x < 0 || x >= w || y < 0 || y >= h) return
             val idx = y * w + x
             if (visited[idx]) return
-            if (colorDist(pixels[idx], avgR, avgG, avgB) <= tolerance) {
+            val px = pixels[idx]
+            if (Color.alpha(px) < 20 || colorDist(px, avgR, avgG, avgB) <= tolerance) {
                 visited[idx] = true
                 queue.add(idx)
             }
@@ -713,7 +892,7 @@ object IconRenderer {
         return mutable
     }
 
-    private fun findContentBounds(bmp: Bitmap): android.graphics.Rect? {
+    private fun findContentBounds(bmp: Bitmap): Rect? {
         val w = bmp.width
         val h = bmp.height
         val pixels = IntArray(w * h)
@@ -736,8 +915,7 @@ object IconRenderer {
             }
         }
         if (!found) return null
-        // Pad slightly to avoid shaving anti-aliased edge
-        return android.graphics.Rect(
+        return Rect(
             (minX - 2).coerceAtLeast(0),
             (minY - 2).coerceAtLeast(0),
             (maxX + 2).coerceAtMost(w),
@@ -759,12 +937,17 @@ object IconRenderer {
             fallback
         }
 
-    private fun darken(color: Int, factor: Float): Int {
-        return Color.argb(
-            Color.alpha(color),
-            (Color.red(color) * factor).toInt().coerceIn(0, 255),
-            (Color.green(color) * factor).toInt().coerceIn(0, 255),
-            (Color.blue(color) * factor).toInt().coerceIn(0, 255)
-        )
-    }
+    private fun darken(color: Int, factor: Float): Int = Color.argb(
+        Color.alpha(color),
+        (Color.red(color) * factor).toInt().coerceIn(0, 255),
+        (Color.green(color) * factor).toInt().coerceIn(0, 255),
+        (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+    )
+
+    private fun lighten(color: Int, factor: Float): Int = Color.argb(
+        Color.alpha(color),
+        (Color.red(color) * factor).toInt().coerceIn(0, 255),
+        (Color.green(color) * factor).toInt().coerceIn(0, 255),
+        (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+    )
 }
