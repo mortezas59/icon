@@ -1,0 +1,6 @@
+{
+  "name": "آیکون پرو",
+  "description": "استودیوی ترکیبی ساخت آیکون‌های اختصاصی هماهنگ با Smart Launcher با هوش مصنوعی و ویرایشگر دستی (صفی‌زاده)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

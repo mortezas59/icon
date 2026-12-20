@@ -1,0 +1,23 @@
+<resources>
+    <string name="app_name">آیکون پرو</string>
+    <string name="creator_name">صفی‌زاده</string>
+    <string name="creator_email">safizadehonline@gmail.com</string>
+    <string name="creator_badge">اثر صفی‌زاده</string>
+    <string name="tab_ai">ساخت با AI</string>
+    <string name="tab_studio">استودیو دستی</string>
+    <string name="tab_launcher">پیش‌نمایش</string>
+    <string name="tab_collection">کلکسیون</string>
+    <string name="about_title">درباره آیکون پرو</string>
+    <string name="btn_generate_icon">ساخت آیکون اختصاصی</string>
+    <string name="btn_analyze_style">تحلیل سبک مرجع</string>
+    <string name="btn_save_gallery">ذخیره در گالری (PNG)</string>
+    <string name="btn_add_collection">افزودن به کلکسیون</string>
+    <string name="btn_share_icon">اشتراک‌گذاری</string>
+    <string name="btn_edit_in_studio">ویرایش در استودیو دستی</string>
+    <string name="label_app_name">نام اپلیکیشن</string>
+    <string name="hint_app_name">مثلاً: تلگرام، موسیقی، بلوبانک، تقویم</string>
+    <string name="label_symbol_hint">توضیح کوتاه نماد (اختیاری)</string>
+    <string name="hint_symbol_hint">برای اپ‌های ایرانی یا خاص؛ مثلاً: کیف پول آبی ساده</string>
+    <string name="label_raw_logo">انتخاب لوگوی خام (اختیاری)</string>
+    <string name="smart_launcher_guide_title">راهنمای اعمال در Smart Launcher</string>
+</resources>
