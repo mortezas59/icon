@@ -287,6 +287,8 @@ fun Exception.toPersianAiError(): String {
     return when {
         this is TimeoutCancellationException || this is RequestTimeoutException ->
             "زمان پاسخ‌دهی هوش مصنوعی به پایان رسید. لطفاً دوباره امتحان کنید."
+        "default firebaseapp is not initialized" in lower || "firebaseapp.initializeapp" in lower ->
+            "تنظیمات Firebase داخل این فایل نصبی وجود ندارد. مطمئن شوید فایل app/google-services.json در گیتهاب قرار دارد و دوباره خروجی APK بگیرید."
         "app check" in lower || "403" in lower ->
             "خطای احراز هویت App Check (403). لطفاً وضعیت اتصال Firebase را بررسی کنید."
         this is QuotaExceededException || "429" in lower || "quota" in lower ->
